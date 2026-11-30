@@ -176,7 +176,7 @@ class ShopperLayer{
   }
   async loadPortrait(url){
     const img=new Image();
-    img.src=url;
+    img.src=await embeddedImage(url);
     await img.decode();
     const gl=this.gl;
     const maxSize=gl.getParameter(gl.MAX_TEXTURE_SIZE);

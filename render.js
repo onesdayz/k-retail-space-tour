@@ -1,4 +1,16 @@
 // All geometry, lights, collision maps and camera coordinates use metres, Z up.
+// Textures are embedded as base64 scripts in assets/embed so the tour also works from file://,
+// where WebGL refuses image files as cross-origin. Falls back to the plain file over http(s).
+window.embeddedImages=window.embeddedImages||{};
+function embeddedImage(url){
+  if(url.startsWith('data:'))return Promise.resolve(url);
+  const path=url.split('?')[0],name=path.replace(/^assets\//,'').replace(/\.webp$/,'');
+  return new Promise(resolve=>{
+    const done=()=>{const data=window.embeddedImages[path];delete window.embeddedImages[path];resolve(data||url);};
+    const js=document.createElement('script');js.src='assets/embed/'+name+'.js?v=1';
+    js.onload=()=>{js.remove();done();};js.onerror=()=>{js.remove();done();};document.head.append(js);
+  });
+}
 function createProgram(gl, vertex, fragment) {
   const program=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
@@ -442,9 +454,9 @@ class StoreRenderer {
     const binary=new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     const urls=s.images.map((url,i)=>this.touchDisplay.matches?(s.mobileImages?.[i]||url):url);
     const shopReady=this.shoppers.load();
-    const imagesReady=Promise.all(urls.map(url=>new Promise((resolve,reject)=>{
-      const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('매장 재질을 불러오지 못했습니다. 새로고침해 주세요.'));img.src=url;
-    })));
+    const imagesReady=Promise.all(urls.map(url=>embeddedImage(url).then(src=>new Promise((resolve,reject)=>{
+      const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('매장 재질을 불러오지 못했습니다. 새로고침해 주세요.'));img.src=src;
+    }))));
     const [imgs,bytes]=await Promise.all([imagesReady,binary,shopReady]);
     const vao=gl.createVertexArray();gl.bindVertexArray(vao);
     const vbo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,bytes,gl.STATIC_DRAW);
