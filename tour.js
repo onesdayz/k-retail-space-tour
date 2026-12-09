@@ -4,26 +4,31 @@ const el=id=>document.getElementById(id);
 document.addEventListener('pointerdown',()=>{document.documentElement.dataset.input='pointer';},true);
 document.addEventListener('keydown',()=>{document.documentElement.dataset.input='keyboard';},true);
 const view=el('view'),map=el('map'),statusBox=el('load');
-const names=['입구','루네브라','중소 브랜드 A–D','종근당건강','WZ바이오','결제·포장','공용 체험·기획전'];
-const colors=['#aaa69b','#c5b888','#b79570','#e0b250','#a49dba','#c5b49a','#bf8663'];
+// ?dev in the address bypasses the cache while the stores are being rebuilt.
+const devStamp=location.search.includes('dev')?'&t='+Date.now():'';
+// Zone names, colours, stop times and views come with each store (builder/build_store.py).
+let names=[];
 const rad=Math.PI/180, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-let area=100,scene=null,gpu=null,renderer=null,generation=0,active=-1,loading=false;
+let area=500,scene=null,gpu=null,renderer=null,generation=0,active=-1,loading=false;
 let cam={x:0,y:0,yaw:0,pitch:0},frame=0,dirty=false,last=0,tourTime=0,playing=false;
 const pointers=new Map();
 const lookOffset={yaw:0,pitch:0};
 let stickPress=null,slide=null,zoom=1;
 let keyset=new Set(),joy=null,axis={x:0,y:0},mapLayout=null,overview=null;
 const stores=new Map(),nav=el('stops');
-const stopButtons=names.map((name,i)=>{
-  const button=document.createElement('button'),dot=document.createElement('i');dot.style.setProperty('--color',colors[i]);
-  button.append(dot,document.createTextNode(name));button.onclick=()=>jump(i);nav.append(button);return button;
-});
-const experienceIndex=names.indexOf('공용 체험·기획전');
-stopButtons[0].after(stopButtons[experienceIndex]);
+let stopButtons=[];
+function makeStops(){
+  names=scene.zones.map(z=>z.name);
+  stopButtons=scene.zones.map((zone,i)=>{
+    const button=document.createElement('button'),dot=document.createElement('i');dot.style.setProperty('--color',zone.color);
+    button.append(dot,document.createTextNode(zone.name));button.onclick=()=>jump(i);return button;
+  });
+  nav.replaceChildren(...stopButtons);
+}
 function message(text){statusBox.hidden=!text;statusBox.textContent=text;}
 function readAsset(id){
   if(window.storeData[id])return Promise.resolve(window.storeData[id]);
-  return new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='assets/store-'+id+'.js?v=31';
+  return new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='assets/store-'+id+'.js?v=50'+devStamp;
     js.onload=()=>resolve(window.storeData[id]);js.onerror=()=>{js.remove();reject(Error('매장 자료를 열 수 없습니다. 페이지를 새로고침해 주세요.'));};document.head.append(js);});
 }
 const peopleToggle=el('peopleToggle');
@@ -102,7 +107,7 @@ async function openArea(id){
   const token=++generation;area=id;loading=true;resetInput();scene=null;last=0;
   document.querySelectorAll('[data-area]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.area===id)));
   el('sizeLabel').textContent=id+'㎡';el('where').textContent='입구';el('tour').disabled=true;
-  document.querySelector('.viewer').style.backgroundImage='url(assets/entrance-'+id+'.webp?v=31)';
+  document.querySelector('.viewer').style.backgroundImage='url(assets/entrance-'+id+'.webp?v=50)';
   view.style.visibility='hidden';message('매장을 여는 중…');closeGuide();
   try{
     if(!renderer)renderer=new StoreRenderer(view,requestRender);
@@ -127,8 +132,8 @@ async function openArea(id){
     }
     const result=await stores.get(id);if(token!==generation)return;
     scene=result.data;gpu=result.buffers;loading=false;active=-1;
-    owner.shoppers.selectArea(id);
-    makeOverview();jump(0);
+    owner.shoppers.selectArea(scene.shoppers);
+    makeStops();makeOverview();jump(0);
     view.style.visibility='visible';el('tour').disabled=false;message('');requestRender();
   }catch(e){if(token===generation){loading=false;message(e.message||'매장을 열 수 없습니다. 페이지를 새로고침해 주세요.');}}
 }
@@ -148,19 +153,14 @@ function nearestSafe(x,y){
 function setStop(i){if(i===active)return;active=i;el('where').textContent=names[i];stopButtons.forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));}
 function nearestIndex(arr,xy){let best=Infinity,index=0;arr.forEach((p,i)=>{const d=(p[0]-xy.x)**2+(p[1]-xy.y)**2;if(d<best){best=d;index=i;}});return index;}
 function zone(routeIndex=nearestIndex(scene.route,cam)){
-  // The two parallel aisles belong to different sides of the same loop.
-  const [ex,ey]=scene.experienceView;
-  if(Math.hypot(cam.x-ex,cam.y-ey)<.85){setStop(experienceIndex);return;}
   const t=routeIndex/5;
-  const breaks=area===100?[7,22,33,39.5,45]:[13,32,42.5,50.5,58];
-  setStop(breaks.filter(b=>t>=b).length);
+  setStop(scene.breaks.filter(b=>t>=b).length);
 }
 function jump(i){
   if(!scene)return;resetInput();
-  const customView=i===experienceIndex?scene.experienceView:i===5?scene.checkoutView:null;
-  const pose=customView||scene.route[Math.round(scene.stops[i]*5)];
+  const pose=scene.views?.[i]||scene.route[Math.round(scene.stops[i]*5)];
   const [x,y,yaw,pitch]=pose;
-  tourTime=i===experienceIndex?nearestIndex(scene.route,{x,y})/5:scene.stops[i];
+  tourTime=scene.stops[i];
   const [sx,sy]=nearestSafe(x,y);cam={x:sx,y:sy,yaw,pitch,zoom};
   if(playing)resetTourLook();
   setStop(i);closeGuide();requestRender();
@@ -212,7 +212,7 @@ function tick(ts){
     const pan=axis.x+k('KeyD')-k('KeyA')+k('ArrowRight')-k('ArrowLeft');
     const tilt=axis.y+k('KeyW')-k('KeyS')+k('ArrowUp')-k('ArrowDown');
     if(pan||tilt)lookBy(dt*75*pan,dt*55*tilt);
-    const cuts=area===100?[7,22,33,39.5,45]:[13,32,42.5,50.5,58];setStop(cuts.filter(b=>tourTime>=b).length);
+    setStop(scene.breaks.filter(b=>tourTime>=b).length);
     dirty=true;
   }else if(keyset.size||axis.x||axis.y){
     const k=key=>+keyset.has(key);
@@ -234,10 +234,10 @@ function makeOverview(){
   const [w,h,d]=scene.grid;overview=document.createElement('canvas');overview.width=w;overview.height=h;
   const ctx=overview.getContext('2d'),pic=ctx.createImageData(w,h);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-    const occupied=scene.fixtures[y*w+x],oy=x/w<(area===100?.6:.666);
-    const mx=(x+.5)*d,my=(y+.5)*d;
-    const tile=scene.displayFloors?.some(([l,b,r,t])=>mx>=l&&mx<=r&&my>=b&&my<=t);
-    const rgb=occupied?(oy?[140,135,122]:[159,145,119]):tile?[84,80,70]:(oy?[56,56,57]:[64,61,56]);
+    const occupied=scene.fixtures[y*w+x],mx=(x+.5)*d,my=(y+.5)*d;
+    const tile=scene.zoneRects.find(([l,b,r,t])=>mx>=l&&mx<=r&&my>=b&&my<=t);
+    const tint=tile?[1,3,5].map(k=>parseInt(tile[4].slice(k,k+2),16)):[120,116,108];
+    const rgb=occupied?tint.map(c=>Math.round(c*.78+40)):tint.map(c=>Math.round(c*.22+38));
     const i=((h-1-y)*w+x)*4;pic.data.set([...rgb,255],i);
   }ctx.putImageData(pic,0,0);
 }
@@ -252,7 +252,7 @@ function drawMap(){
   mapLayout={s,x,y};const mx=v=>x+v*s,my=v=>y+(scene.D-v)*s;
   ctx.drawImage(overview,x,y,scene.W*s,scene.D*s);ctx.strokeStyle='#a69a7b';ctx.lineWidth=1.3;ctx.strokeRect(x,y,scene.W*s,scene.D*s);
   ctx.strokeStyle='#9c8860';ctx.lineWidth=.8;
-  for(const [l,b,r,t] of scene.displayFloors||[])ctx.strokeRect(mx(l),my(t),(r-l)*s,(t-b)*s);
+  for(const [l,b,r,t] of scene.zoneRects)ctx.strokeRect(mx(l),my(t),(r-l)*s,(t-b)*s);
   ctx.beginPath();ctx.setLineDash([3,3]);ctx.lineWidth=1.5;ctx.strokeStyle='#e1ba63';
   scene.route.forEach((p,i)=>{if(i===0)ctx.moveTo(mx(p[0]),my(p[1]));else ctx.lineTo(mx(p[0]),my(p[1]));});ctx.stroke();ctx.setLineDash([]);
   ctx.save();ctx.translate(mx(cam.x),my(cam.y));ctx.rotate(cam.yaw*rad);ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,17,-2.12,-1.02);ctx.closePath();ctx.fillStyle='#e8ba5463';ctx.fill();
@@ -281,33 +281,35 @@ compactHeader.addEventListener('change',()=>{closeGuide();requestRender();});
 const gallery=el('gallery');
 const collections={
   aerial:{
-    title:'조감도',archive:'aerial-originals.zip?v=31',count:12,
-    labels:['입구 정면','루네브라 전경','브랜드관 전경','수직 상공','정면 단면','측면 단면'],
-    image:(id,i)=>'assets/aerial-'+id+'-'+['front','angle','brand','plan','front-section','side-section'][i]+'.webp?v=31'
+    title:'조감도',archive:'aerial-originals.zip?v=50',count:18,
+    labels:['입구 정면','사선 전경','건강기능식품 스트리트 전경','수직 상공','정면 단면','측면 단면'],
+    image:(id,i)=>'assets/aerial-'+id+'-'+['front','angle','brand','plan','front-section','side-section'][i]+'.webp?v=50'
   },
   plan:{
-    title:'평면도',archive:'floor-plans.zip',count:2,labels:['매대 배치 평면도'],
-    image:id=>'assets/gallery/plan-'+id+'.webp'
+    title:'평면도',archive:'floor-plans.zip?v=50',count:3,labels:['공간 구성 평면도'],
+    image:id=>'assets/gallery/plan-'+id+'.webp?v=50'
   },
   interior:{
-    title:'실내전경',archive:'space-images.zip',count:14,
-    labels:['입구 전경','공용 체험·기획전','루네브라','중소 브랜드 A–D','종근당건강','WZ바이오','결제·포장'],
+    title:'실내전경',archive:'space-images.zip?v=50',count:17,
+    labels:['입구 전경','건강기능식품 스트리트','라이브 스튜디오','K-Beauty Zone','레디영','결제·포장'],
+    areaLabels:{100:['입구 전경','건강기능식품 스트리트','K-Beauty Zone','레디영','결제·포장']},
     image:(id,i)=>interiorImage('interior',id,i),
     thumbnail:(id,i)=>interiorImage('thumb',id,i)
   }
 };
 function interiorImage(type,id,index){
-  return 'assets/gallery/'+type+'-'+id+'-'+String(index+1).padStart(2,'0')+'.webp';
+  return 'assets/gallery/'+type+'-'+id+'-'+String(index+1).padStart(2,'0')+'.webp?v=50';
 }
 const viewButtons=el('galleryViews'),galleryAreas=gallery.querySelectorAll('[data-gallery-area]');
-let galleryArea=100,galleryIndex=0,collection=collections.aerial;
+let galleryArea=500,galleryIndex=0,collection=collections.aerial;
+const labelsOf=(c,id)=>(c.areaLabels&&c.areaLabels[id])||c.labels;
 function selectGalleryView(index){
   galleryIndex=index;
-  const label=galleryArea+'㎡ · '+collection.labels[index];
+  const label=galleryArea+'㎡ · '+labelsOf(collection,galleryArea)[index];
   const image=el('galleryImage');
   image.src=collection.image(galleryArea,index);image.alt=label;
   el('galleryCaption').textContent=label;
-  el('galleryCount').textContent=collection===collections.plan?'':(index+1)+' / '+collection.labels.length;
+  el('galleryCount').textContent=collection===collections.plan?'':(index+1)+' / '+labelsOf(collection,galleryArea).length;
   Array.from(viewButtons.children).forEach((button,i)=>button.setAttribute('aria-pressed',String(index===i)));
 }
 function showGalleryArea(id,index){
@@ -315,9 +317,10 @@ function showGalleryArea(id,index){
   for(const button of galleryAreas)button.setAttribute('aria-pressed',String(+button.dataset.galleryArea===id));
   const plan=collection===collections.plan,pdf=el('galleryPdf');
   pdf.hidden=!plan;
-  if(plan){pdf.href='assets/floor-plan-'+id+'.pdf?v=39';pdf.download=id+'㎡_매대배치_평면도.pdf';}
+  if(plan){pdf.href='assets/floor-plan-'+id+'.pdf?v=50';pdf.download=id+'㎡_공간구성_평면도.pdf';}
+  index=Math.min(index,labelsOf(collection,id).length-1);
   viewButtons.replaceChildren();viewButtons.hidden=plan;
-  if(!plan)collection.labels.forEach((label,i)=>{
+  if(!plan)labelsOf(collection,id).forEach((label,i)=>{
     const button=document.createElement('button'),thumb=new Image();
     thumb.src=(collection.thumbnail||collection.image)(id,i);thumb.alt='';
     button.append(thumb,document.createTextNode(label));
@@ -334,7 +337,7 @@ for(const button of document.querySelectorAll('button[data-collection]'))button.
   const download=el('collectionDownload');
   download.href='assets/'+collection.archive;download.download='한국우수상품전용관_'+collection.title+'.zip';
   download.textContent=collection.title+' '+collection.count+'장 ↓';
-  el('galleryDownloadInfo').textContent='100㎡ · 300㎡ / PNG 원본';
+  el('galleryDownloadInfo').textContent='500㎡ · 300㎡ · 100㎡ / '+(key==='plan'?'PDF':'PNG 원본');
   showGalleryArea(area,0);gallery.showModal();
 };
 el('closeGallery').onclick=()=>gallery.close();
@@ -342,10 +345,11 @@ gallery.addEventListener('keydown',e=>{
   if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft')return;
   e.preventDefault();
   if(collection===collections.plan||e.target.closest('.galleryAreas')){
-    showGalleryArea(galleryArea===100?300:100,galleryIndex);
+    const order=[500,300,100],step=e.key==='ArrowRight'?1:2;
+    showGalleryArea(order[(order.indexOf(galleryArea)+step)%3],galleryIndex);
     gallery.querySelector('[data-gallery-area][aria-pressed="true"]').focus();return;
   }
-  const count=collection.labels.length;
+  const count=labelsOf(collection,galleryArea).length;
   selectGalleryView((galleryIndex+(e.key==='ArrowRight'?1:-1)+count)%count);
   viewButtons.children[galleryIndex].focus();
 });
@@ -503,4 +507,4 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeo
 window.addEventListener('resize',requestRender);
 view.addEventListener('webglcontextlost',e=>{e.preventDefault();resetInput();scene=null;message('그래픽 화면이 중단되었습니다. 복구하는 중…');});
 view.addEventListener('webglcontextrestored',()=>{renderer=null;stores.clear();loading=false;openArea(area);});
-openArea(100);
+openArea(500);

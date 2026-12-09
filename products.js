@@ -19,10 +19,11 @@ class ShelfProducts {
     }`;
     const fragment=`#version 300 es
     precision highp float;in vec3 wp,n;in vec4 local;in vec2 light;out vec4 pixel;
-    uniform sampler2D packages;uniform vec4 rect;uniform int family;uniform float glassTop;uniform bool distantPack;
+    uniform sampler2D packages;uniform vec4 rect,clip;uniform int family;uniform float glassTop;uniform bool distantPack;
     ${reflection}
     ${ceilingIllumination}
     void main(){
+      if(dot(wp,clip.xyz)>clip.w)discard;
       vec3 N=normalize(n),V=normalize(eye-wp);
       float u=clamp(local.x,.01,.99),z=clamp(local.y,.002,.998);
       // The back and sides use the edge stock colour. Only the documented front carries artwork.
@@ -62,7 +63,7 @@ class ShelfProducts {
       pixel=vec4(displayLight(ceilingLight(c,wp,N,V,gloss),wp,N,V,gloss),1.);
     }`;
     this.program=createProgram(gl,vertex,fragment);
-    this.u=uniforms(gl,this.program,'eye right up forward focal room packages environment rect family glassTop distantPack lightField displayField');
+    this.u=uniforms(gl,this.program,'eye right up forward focal room packages environment rect clip family glassTop distantPack lightField displayField');
     gl.useProgram(this.program);gl.uniform1i(this.u.displayField,9);
     gl.uniform1i(this.u.environment,4);gl.uniform1i(this.u.packages,5);gl.uniform1i(this.u.lightField,6);
   }
@@ -123,8 +124,8 @@ class ShelfProducts {
     for(const g of groups){g.layers=[0,1,2,3].map(()=>new Float32Array(g.instances.length*10));}
     return groups;
   }
-  draw(s,groups,cam,w,h,planes,mobileMotion){
-    const gl=this.gl,u=this.u;gl.useProgram(this.program);cameraUniforms(gl,u,cam,s,w,h);
+  draw(s,groups,cam,w,h,planes,mobileMotion,clip=[0,0,0,1]){
+    const gl=this.gl,u=this.u;gl.useProgram(this.program);cameraUniforms(gl,u,cam,s,w,h);gl.uniform4fv(u.clip,clip);
     const near=mobileMotion?1.6:3.8,mid=mobileMotion?12:33;
     for(const {sku,instances,layers,meshes} of groups){
       const counts=[0,0,0,0];
@@ -132,7 +133,7 @@ class ShelfProducts {
         const [x,y,z,width,depth,height]=instance;
         const radius=(width+depth)*.55;
         if(!visibleBox(planes,x,y,z+height*.5,radius,radius,height*.5))continue;
-        const d=(x-cam.x)**2+(y-cam.y)**2+(z-1.58)**2;
+        const d=(x-cam.x)**2+(y-cam.y)**2+(z-(cam.z??1.58))**2;
         const lod=mobileMotion&&d>15/(cam.zoom||1)**2?3:d<near?0:d<mid?1:2;
         layers[lod].set(instance,counts[lod]++*10);
       }

@@ -1,0 +1,84 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>capture</title><base href="/">
+<style>html,body{margin:0;background:#d9d6cc}canvas{display:block}</style></head>
+<body><canvas id="view"></canvas>
+<!-- Renders the aerial, section, interior and entrance images from the live stores.
+     Open through builder/serve.py, then call shootAll() from the console. -->
+<script src="render.js"></script><script src="shoppers.js"></script><script src="products.js"></script>
+<script>
+'use strict';
+window.storeData={};
+const view=document.getElementById('view'),rad=Math.PI/180;
+const renderer=new StoreRenderer(view,()=>{});
+function load(id){
+  return new Promise((resolve,reject)=>{const js=document.createElement('script');js.src='assets/store-'+id+'.js?t='+Date.now();
+    js.onload=()=>resolve(window.storeData[id]);js.onerror=reject;document.head.append(js);});
+}
+async function prepare(id){
+  const data=await load(id);
+  const gpu=await renderer.prepare(data);
+  renderer.shoppers.selectArea(data.shoppers);
+  return {data,gpu};
+}
+function aim(eye,target){
+  const d=target.map((v,i)=>v-eye[i]);
+  return {yaw:Math.atan2(d[0],d[1])/rad,pitch:Math.atan2(d[2],Math.hypot(d[0],d[1]))/rad};
+}
+function fitZoom(cam,s,w,h,margin=.9,box){
+  const a=cam.yaw*rad,b=cam.pitch*rad,c=Math.cos(a),sn=Math.sin(a),cp=Math.cos(b),sp=Math.sin(b);
+  const right=[c,-sn,0],up=[-sn*sp,-c*sp,cp],fwd=[sn*cp,c*cp,sp];
+  const [x0,y0,x1,y1,z1]=box||[-.15,-.3,s.W+.15,s.D+.15,3.1];
+  let need=0;
+  for(const x of [x0,x1])for(const y of [y0,y1])for(const z of [0,z1]){
+    const d=[x-cam.x,y-cam.y,z-cam.z],depth=d[0]*fwd[0]+d[1]*fwd[1]+d[2]*fwd[2];
+    const sx=Math.abs(d[0]*right[0]+d[1]*right[1])*(h/w)/depth,sy=Math.abs(d[0]*up[0]+d[1]*up[1]+d[2]*up[2])/depth;
+    need=Math.max(need,sx,sy);
+  }
+  return margin/need*Math.tan(31.5*rad);
+}
+async function shot(store,cam,name,w,h,opts={}){
+  view.style.width=w+'px';view.style.height=h+'px';
+  renderer.clip=opts.clip||[0,0,0,1];renderer.hidden=new Set(opts.hide||[]);
+  renderer.cutaway=!!opts.cutaway;renderer.showShoppers=!!opts.people;
+  for(let i=0;i<(opts.people?6:2);i++){                  // let shopper detail textures arrive
+    renderer.draw(store.data,store.gpu,cam,false,0,1.5);
+    await new Promise(r=>setTimeout(r,opts.people?350:60));
+  }
+  renderer.draw(store.data,store.gpu,cam,false,0,1.5);
+  const url=view.toDataURL('image/png');
+  await fetch('/save?name='+name,{method:'POST',body:url});
+  return name;
+}
+function aerialCams(s){
+  const W=s.W,D=s.D,c=[W/2,D/2,.6],out=[];
+  const rig=(eye,target,hide,extra={})=>({eye,target,hide,...extra});
+  out.push(['front',rig([W/2,-D*.62,D*1.02],[W/2,D*.47,0],['ceiling','front','outside'])]);
+  out.push(['angle',rig([-W*.55,-D*.32,D*.92],[W*.52,D*.5,0],['ceiling','front','wall-left','outside'])]);
+  out.push(['brand',rig([-W*.95,D*.42,D*.62],[W*.62,D*.5,0],['ceiling','front','wall-left','outside'])]);
+  out.push(['plan',rig([W/2,D/2,40],[W/2,D/2+.001,0],['ceiling','outside'],{plan:true})]);
+  const cut=s.cutFront;
+  out.push(['front-section',rig([W/2,cut-W*.8,W*.45],[W/2,cut+D*.38,0],['outside','ceiling'],{clip:[0,-1,0,-cut],box:[-.2,cut,W+.2,D+.2,3.2],section:true})]);
+  out.push(['side-section',rig([.75-D*.7,D/2,D*.4],[.75+W*.42,D/2,0],['outside','ceiling'],{clip:[-1,0,0,-.75],box:[.75,-.2,W+.2,D+.2,3.2],section:true})]);
+  return out;
+}
+async function shootArea(id){
+  const store=await prepare(id),s=store.data,done=[];
+  s.cutFront=s.views?2.4:2.4;
+  for(const [label,r] of aerialCams(s)){
+    let cam;
+    if(r.plan)cam={x:r.eye[0],y:r.eye[1],z:r.eye[2],yaw:0,pitch:-89.5};
+    else cam={x:r.eye[0],y:r.eye[1],z:r.eye[2],...aim(r.eye,r.target)};
+    cam.zoom=fitZoom(cam,s,1600,1280,r.section?.97:.9,r.box);
+    done.push(await shot(store,cam,`aerial-${id}-${label}.png`,1600,1280,{hide:r.hide,clip:r.clip,cutaway:true}));
+  }
+  for(let i=0;i<s.views.length;i++){
+    const [x,y,yaw,pitch]=s.views[i];
+    const cam={x,y,z:1.58,yaw,pitch,zoom:i===0?.8:.9};
+    done.push(await shot(store,cam,`interior-${id}-${String(i+1).padStart(2,'0')}.png`,1800,1013,{people:true}));
+  }
+  const [x,y,yaw,pitch]=s.views[0];
+  done.push(await shot(store,{x,y,z:1.58,yaw,pitch,zoom:.8},`entrance-${id}.png`,1470,885,{people:true}));
+  renderer.release(store.gpu);
+  return done;
+}
+async function shootAll(){const out=[];for(const id of [500,300,100])out.push(...await shootArea(id));return out;}
+</script></body></html>

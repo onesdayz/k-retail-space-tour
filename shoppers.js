@@ -1,50 +1,5 @@
-// Metres on the floor plan. Facing uses the same clockwise-from-north angle as the camera.
-// Customer side of the POS counter, facing the terminal.
-const checkoutPose={
-  100:{x:6.88,y:2.50,facing:206},
-  300:{x:10.85,y:4.86,facing:180}
-};
-// One placement per shopper identity, indexed in the same order as shopperLooks.
-const shoppersByArea={
-  100:[
-    {x:2.43,y:2.36,facing:212,height:1.64},
-    {x:1.86,y:3.13,facing:4,height:1.63},
-    {x:6.08,y:10.25,facing:75,height:1.67},
-    {x:6.91,y:6.77,facing:90,height:1.04},
-    {x:6.85,y:4.69,facing:83,height:1.67},
-    {x:6.96,y:10.52,facing:255,height:1.61},
-    {x:1.04,y:8.01,facing:264,height:1.69},
-    {x:2.26,y:11.02,facing:339,height:1.71},
-    {x:5.61,y:4.83,facing:157,height:1.66},
-    {...checkoutPose[100],height:1.65},
-    {x:1.36,y:5.54,facing:270,height:1.82},
-    {x:5.75,y:11.41,facing:29,height:1.80},
-    {x:1.20,y:10.64,facing:268,height:1.66},
-    {x:5.37,y:8.33,facing:146,height:1.68}
-  ],
-  300:[
-    {x:4.65,y:2.39,facing:220,height:1.64},
-    {x:3.52,y:5.61,facing:270,height:1.63},
-    {x:7.08,y:10.17,facing:29,height:1.67},
-    {x:12.93,y:13.72,facing:91,height:1.01},
-    {x:3.49,y:14.29,facing:235,height:1.67},
-    {x:7.53,y:11.02,facing:209,height:1.61},
-    {x:1.1,y:9.25,facing:273,height:1.69},
-    {x:12.85,y:18.94,facing:90,height:1.68},
-    {x:9.76,y:7.66,facing:38,height:1.66},
-    {...checkoutPose[300],height:1.65},
-    {x:1.30,y:5.85,facing:270,height:1.83},
-    {x:6.92,y:16.32,facing:96,height:1.80},
-    {x:5.12,y:11.22,facing:12,height:1.66},
-    {x:1.67,y:17.84,facing:310,height:1.69},
-    {x:1.42,y:10.76,facing:275,height:1.71},
-    {x:10.18,y:16.24,facing:14,height:1.64},
-    {x:11.75,y:11.31,facing:353,height:1.69},
-    {x:7.92,y:6.63,facing:13,height:1.67},
-    {x:7.04,y:20.04,facing:7,height:1.66},
-    {x:7.13,y:1.55,facing:304,height:1.82}
-  ]
-};
+// Placements come with each store (scene.shoppers): metres on the floor plan, facing clockwise
+// from north like the camera, one entry per shopper identity in the order of shopperLooks.
 
 // Portrait proportions and upper-body motion for each shopping gesture.
 const shopperLooks=[
@@ -161,8 +116,8 @@ class ShopperLayer{
     gl.uniform1i(this.u.portraits,12);gl.uniform1i(this.u.lightField,6);gl.uniform1i(this.u.displayField,9);
     this.vao=gl.createVertexArray();
   }
-  selectArea(area){
-    this.people=shoppersByArea[area].map((person,look)=>{
+  selectArea(placements){
+    this.people=placements.slice(0,shopperLooks.length).map((person,look)=>{
       const variant=Math.random()<.5?0:1;
       const style=shopperLooks[look];
       const additional=look>=primaryLookCount;

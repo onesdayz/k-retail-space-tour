@@ -7,7 +7,7 @@ function embeddedImage(url){
   const path=url.split('?')[0],name=path.replace(/^assets\//,'').replace(/\.webp$/,'');
   return new Promise(resolve=>{
     const done=()=>{const data=window.embeddedImages[path];delete window.embeddedImages[path];resolve(data||url);};
-    const js=document.createElement('script');js.src='assets/embed/'+name+'.js?v=1';
+    const js=document.createElement('script');js.src='assets/embed/'+name+'.js?v=50'+(location.search.includes('dev')?'&t='+Date.now():'');
     js.onload=()=>{js.remove();done();};js.onerror=()=>{js.remove();done();};document.head.append(js);
   });
 }
@@ -40,7 +40,7 @@ vec3 reflected(vec3 p,vec3 n,float roughness){
   vec3 edge=mix(vec3(0),vec3(room,3.1),step(vec3(0),ray));
   vec3 dist=(edge-clamp(p,vec3(.001),vec3(room,3.1)-.001))/(ray+vec3(.00001));
   float t=max(.01,min(dist.x,min(dist.y,dist.z)));
-  vec3 probe=room.x<10.?vec3(4,5,1.5):vec3(8,10,1.5);
+  vec3 probe=vec3(room*.5,1.5);
   vec3 envDir=normalize(p+ray*t-probe);
   vec2 uv=vec2(.5+atan(envDir.x,envDir.y)*.15915494,.5-asin(clamp(envDir.z,-1.,1.))*.31830989);
   return textureLod(environment,uv,roughness*7.).rgb;
@@ -66,58 +66,32 @@ float noise2(vec2 p){
   float a=fract((p3.x+p3.y)*p3.z);
   return .56*a+.44*sin(dot(p,vec2(.43,.67))+sin(p.y*.94));
 }`;
-// Baked visibility and incident light direction from the real pendants and track fixtures.
-// Four bilinear reads interpolate the two neighbouring height slices of the light field.
+// Recessed downlights on a regular ceiling grid (the store builder places the fittings on the
+// same grid). Each fragment sums the nine nearest lamps: a cone-shaped diffuse term plus a
+// glossy highlight, over a soft ambient fill.
 const ceilingIllumination = `
 uniform sampler2D lightField,displayField;
-vec2 fieldUV(float slice,vec2 grid,vec2 cells) {
-  vec2 tile=vec2(mod(slice,7.),floor(slice/7.));
-  return (tile+(grid*(cells-1.)+.5)/cells)/vec2(7.,8.);
-}
 vec3 ceilingLight(vec3 c,vec3 p,vec3 N,vec3 V,float gloss){
-  float westEdge=room.x<10.?4.8:9.238;
-  float southEdge=room.x<10.?2.50:1.13;
-  vec3 lo=vec3(-.16,southEdge-.72,.025), hi=vec3(westEdge+.40,room.y+.06,3.035);
-  if(any(lessThan(p.xy,lo.xy))||any(greaterThan(p.xy,hi.xy))||p.z>3.05)return c;
-  float mask=(1.-smoothstep(westEdge-.07,hi.x,p.x))*smoothstep(lo.y,southEdge,p.y);
-  vec3 q=clamp((p+N*.036-lo)/(hi-lo),0.,1.);
-  float height=q.z*27.,level=floor(height);
-  vec2 cells=vec2(textureSize(lightField,0))/vec2(7.,8.);
-  vec2 a=fieldUV(level,q.xy,cells),b=fieldUV(min(level+1.,27.),q.xy,cells);
-  vec3 moment=mix(textureLod(lightField,a,0.).rgb,textureLod(lightField,b,0.).rgb,fract(height))*2.-1.;
-  vec2 light=mix(textureLod(lightField,a+vec2(0.,.5),0.).rg,textureLod(lightField,b+vec2(0.,.5),0.).rg,fract(height));
-  float energy=3.*light.x*light.x;
-  vec3 color=mix(vec3(.95,.985,1.),vec3(1.,.81,.57),light.y);
-  float diffuse=energy*(.12+.88*max(dot(N,moment),0.));
-  float spec=pow(max(dot(N,normalize(moment+V+.0001)),0.),mix(22.,72.,gloss));
-  vec3 lit=c*(.86+color*.46*diffuse)+color*(.041*diffuse+gloss*.21*spec*energy);
-  return mix(c,lit,mask);
+  vec2 count=max(vec2(1.),floor(room/2.4+.5)),pitch=room/count;
+  vec2 cell=floor(clamp(p.xy,vec2(0.),room-.001)/pitch);
+  float diffuse=0.,spec=0.;
+  for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+    vec2 k=cell+vec2(float(i),float(j));
+    if(any(lessThan(k,vec2(0.)))||any(greaterThanEqual(k,count)))continue;
+    vec3 d=vec3((k+.5)*pitch,3.09)-p;
+    float r2=dot(d,d);vec3 L=d*inversesqrt(r2);
+    float beam=smoothstep(.22,.8,L.z)/(r2+.45);
+    diffuse+=beam*max(dot(N,L),0.);
+    spec+=beam*pow(max(dot(N,normalize(L+V)),0.),mix(18.,90.,gloss));
+  }
+  float fill=.55+.06*N.z+.04*clamp(p.z,0.,2.);
+  return c*(fill+1.45*diffuse)*vec3(1.02,1.,.97)+vec3(1.,.95,.86)*spec*gloss*.55;
 }
-vec2 displayUV(float slice,vec2 xy,vec2 cells){
-  return (vec2(mod(slice,6.),floor(slice/6.))+(xy*(cells-1.)+.5)/cells)/vec2(6.,8.);
-}
-vec3 displayLight(vec3 c,vec3 p,vec3 N,vec3 V,float gloss){
-  vec3 q=p+N*.014;
-  vec2 xy=clamp(q.xy/room,0.,1.);
-  float z=47.*clamp(q.z/3.10,0.,1.),k=floor(z);
-  vec2 cells=vec2(textureSize(displayField,0))/vec2(6.,8.);
-  vec3 field=mix(textureLod(displayField,displayUV(k,xy,cells),0.).rgb,
-                 textureLod(displayField,displayUV(min(k+1.,47.),xy,cells),0.).rgb,fract(z));
-  vec2 horizontal=field.gb*2.-1.;
-  vec3 L=normalize(vec3(horizontal,sqrt(max(.035,1.-dot(horizontal,horizontal)))));
-  vec3 tint=mix(vec3(.98,.99,1.),vec3(1.,.936,.836),smoothstep(.46,.77,xy.x));
-  float illuminance=2.*field.r;
-  float diffuse=.14+.86*max(dot(N,L),0.);
-  float specular=pow(max(dot(N,normalize(V+L+.0001)),0.),32.)*gloss;
-  // Keep white cartons and printed lettering detailed as the bounce lifts the midtones.
-  vec3 headroom=max(vec3(0.),1.-clamp(c,0.,1.));
-  vec3 fill=(.057+.026*max(N.z,0.))*vec3(1.,.979,.942);
-  return c+headroom*((.09+c)*fill+tint*illuminance*((.105+.78*c)*diffuse+.085*specular));
-}`;
+vec3 displayLight(vec3 c,vec3 p,vec3 N,vec3 V,float gloss){return c;}`;
 function cameraUniforms(gl,u,camera,room,w,h){
   const rad=Math.PI/180,a=camera.yaw*rad,b=camera.pitch*rad;
   const c=Math.cos(a),s=Math.sin(a),cp=Math.cos(b),sp=Math.sin(b);
-  gl.uniform3f(u.eye,camera.x,camera.y,1.58);
+  gl.uniform3f(u.eye,camera.x,camera.y,camera.z??1.58);
   gl.uniform3f(u.right,c,-s,0);gl.uniform3f(u.up,-s*sp,-c*sp,cp);gl.uniform3f(u.forward,s*cp,c*cp,sp);
   const fy=(camera.zoom||1)/Math.tan(63*rad/2);gl.uniform2f(u.focal,fy*h/w,fy);gl.uniform2f(u.room,room.W,room.D);
 }
@@ -244,7 +218,7 @@ function cameraPlanes(cam,w,h){
   const ty=Math.tan(63*Math.PI/360)/(cam.zoom||1),tx=ty*w/h;
   return [f,...[[right,tx,1],[right,tx,-1],[up,ty,1],[up,ty,-1]].map(([axis,t,sign])=>
     f.map((v,k)=>t*v+axis[k]*sign))].map(([x,y,z])=>
-      [x,y,z,Math.abs(x),Math.abs(y),Math.abs(z),-x*cam.x-y*cam.y-z*1.58]);
+      [x,y,z,Math.abs(x),Math.abs(y),Math.abs(z),-x*cam.x-y*cam.y-z*(cam.z??1.58)]);
 }
 function visibleBox(planes,x,y,z,hx,hy,hz){
   for(const p of planes){
@@ -267,10 +241,11 @@ class StoreRenderer {
     uniform vec3 base;uniform vec4 rect;uniform int mode,finish;uniform float emission;
     uniform sampler2D atlas,floorTex,ceilTex,lightmap,atelier,consultation,backdrop;
     uniform highp vec3 right,up;
-    uniform vec4 contacts[12];
+    uniform vec4 clip;
     ${reflection}
     ${ceilingIllumination}
     void main(){
+      if(dot(wp,clip.xyz)>clip.w)discard;
       vec3 N=normalize(n),V=normalize(eye-wp);float alpha=1.;
       vec3 c=base*(.77+.13*N.z+.045*N.y-.03*N.x)*(.64+.39*sqrt(ao))*vec3(1.04,1.01,.97);
       vec2 plan=wp.xy/room;
@@ -297,15 +272,6 @@ class StoreRenderer {
           float grain=noise2(wp.xy*160.)*.012+.014*sin(dot(floor(tile),vec2(7.67,13.2)));
           c=vec3(.76,.77,.76)*(.55+.61*illumination+grain-.073*(1.-min(seal.x,seal.y)));
           c=mix(c,r,.13*fresnel(V,N,.085));
-        }else if(room.x>10. && wp.x>9.7 && wp.x<12.2 && wp.y>6.8 && wp.y<18.9){
-          // A narrow contact shadow joins each pedestal and recessed plinth to the baked floor.
-          float shade=0.;
-          for(int i=0;i<12;i++){
-            vec4 foot=contacts[i];vec2 delta=wp.xy-foot.xy;
-            float gap=i<3?length(max(abs(delta)-foot.zw,vec2(0.))):max(0.,length(delta)-foot.z);
-            shade=max(shade,.24*exp(-gap/.029));
-          }
-          c*=1.-shade;
         }
       }else if(mode==3){
         c=texture(ceilTex,plan).rgb;
@@ -329,7 +295,8 @@ class StoreRenderer {
         if(abs(q.y)>margin)discard;
         float vein=exp(-abs(q.y)*23.)+.40*exp(-12.*abs(sin(15.*(abs(q.y)*.55-q.x))))*(1.-abs(q.y));
         float hue=fract(sin(dot(floor(wp.xy*9.),vec2(17.1,92.4)))*758.4);
-        c=mix(vec3(.125,.235,.091),vec3(.34,.49,.18),.44*ao+.30*hue+.15*N.z)+vec3(.044,.052,.014)*vein;
+        // Leaf colour comes from the group: fresh greens, sage, or petals for the flowering pots.
+        c=base*(.62+.30*ao+.22*hue+.12*N.z)+base*.18*vein;
       }else if(mode==6){
         vec2 uv=abs(N.z)>.5?wp.xy:vec2(wp.x+wp.y,wp.z);
         vec2 tile=abs(fract(uv/vec2(1.20,.62))-.5);
@@ -431,7 +398,8 @@ class StoreRenderer {
     this.program=createProgram(gl,vertex,fragment);
     this.u=uniforms(gl,this.program,'extent origin eye right up forward focal room base rect mode finish emission atlas floorTex ceilTex lightmap environment lightField displayField atelier consultation');
     this.u.backdrop=gl.getUniformLocation(this.program,'backdrop');
-    this.u.contacts=gl.getUniformLocation(this.program,'contacts[0]');
+    this.u.clip=gl.getUniformLocation(this.program,'clip');
+    this.clip=[0,0,0,1];this.hidden=new Set();this.cutaway=false;
     gl.useProgram(this.program);
     ['atlas','floorTex','ceilTex','lightmap','environment'].forEach((key,i)=>gl.uniform1i(this.u[key],i));
     gl.uniform1i(this.u.backdrop,11);
@@ -514,8 +482,9 @@ class StoreRenderer {
     const architecture=pass=>{
       gl.useProgram(this.program);gl.bindVertexArray(gpu.vao);
       cameraUniforms(gl,u,cam,s,w,h);gl.uniform3fv(u.origin,s.origin);gl.uniform3fv(u.extent,s.extent);
-      if(gpu.contacts.length)gl.uniform4fv(u.contacts,gpu.contacts);
+      gl.uniform4fv(u.clip,this.clip);
       for(const {group:g,ranges} of gpu.passes[pass]){
+        if(this.hidden.has(g.feature))continue;
         let bound=false,first=0,count=0;
         for(const range of ranges){
           if(visible(range)){
@@ -532,7 +501,7 @@ class StoreRenderer {
       }
     };
     architecture(0);
-    this.merch.draw(s,gpu.merch,cam,w,h,planes,touch&&moving);
+    this.merch.draw(s,gpu.merch,cam,w,h,planes,touch&&moving,this.clip);
     if(this.showShoppers)this.shoppers.draw(s,cam,w,h,shopperTime);
     if(gpu.passes[1].some(batch=>batch.ranges.some(visible))){
       gl.activeTexture(gl.TEXTURE11);gl.bindTexture(gl.TEXTURE_2D,this.backdrop);
@@ -544,6 +513,6 @@ class StoreRenderer {
       architecture(1);
     }
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
-    architecture(2);this.glow.draw(s,gpu.glow,cam,w,h);gl.depthMask(true);gl.disable(gl.BLEND);
+    architecture(2);if(!this.cutaway)this.glow.draw(s,gpu.glow,cam,w,h);gl.depthMask(true);gl.disable(gl.BLEND);
   }
 }

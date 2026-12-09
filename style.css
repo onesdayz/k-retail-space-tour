@@ -19,7 +19,7 @@ header{height:76px;flex:none;display:flex;align-items:center;gap:20px;padding:0 
 .mark img{display:block;width:100%;height:100%;transform:scale(1.17)}
 .identity h1{font-size:var(--title);line-height:1.3;letter-spacing:-.055em;margin:0}.identity p{margin:3px 0 0;font-size:var(--subtitle);line-height:1.3;color:var(--muted)}
 .areas{flex:none;display:flex;align-items:center;gap:2px;padding:3px;border:1px solid var(--line);background:#252527;border-radius:24px}
-.areas button{border-radius:20px;padding:7px 15px;font-weight:650;color:#d4d1c8}.areas span{margin-left:3px;font-weight:500}
+.areas button{border-radius:20px;padding:7px 15px;font-weight:650;color:#d4d1c8}.areas button:disabled{color:#6f6c66;cursor:not-allowed}.areas span{margin-left:3px;font-weight:500}
 .areas button[aria-pressed=true],.play button[aria-pressed=true],dialog button{background:var(--yellow);color:var(--ink)}
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(244px,22vw,310px)}
 .viewer{position:relative;min-width:0;overflow:hidden;background:#292824 url(assets/entrance-100.webp?v=31) center/cover}
