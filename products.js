@@ -31,9 +31,12 @@ class ShelfProducts {
       vec3 face=texture(packages,rect.xy+vec2(u,1.-z)*rect.zw).rgb;
       vec3 side=texture(packages,rect.xy+vec2(.974,1.-z)*rect.zw).rgb;
       vec3 c=mix(side,face,front);
-      if(distantPack){
-        float sky=clamp(.73+.22*sqrt(max(light.x,0.))+.13*N.z,.55,1.14);
-        pixel=vec4(c*sky+.015,1.);return;
+      if(distantPack){   // cheap pack for phones in motion: same exposure as the full pack (no brightening while walking)
+        if(family==1 && local.z<.34){c*=.86;}
+        float il=mix(light.x,light.y,smoothstep(-.12,.91,N.z));
+        c*=clamp(.69+.34*sqrt(max(il,0.)),.66,1.23);
+        float g=family==1?.18:family==2?.33:.64;
+        pixel=vec4(displayLight(ceilingLight(c,wp,N,V,g),wp,N,V,g),1.);return;
       }
       if(family==1 && local.z<.34){c*=.86;}   // carton sides keep the pack's own colour (was a near-black navy that read as black/white boxes from an angle)
       if(abs(N.z)>.89){c=mix(c,texture(packages,rect.xy+vec2(.76,1.-z)*rect.zw).rgb,.74);}
