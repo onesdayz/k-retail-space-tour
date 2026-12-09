@@ -355,8 +355,10 @@ class StoreRenderer {
         c+=vec3(.060,.066,.046)*pow(max(dot(faceforward(N,-V,N),normalize(V+vec3(-.38,.28,.88))),0.),22.);
       }else if(mode==28){
         float flute=cos(st.x*6.283185*48.);
-        float fade=1.-smoothstep(.004,.02,fwidth(st.x));
-        c=base*(.72+.22*ao+.09*N.z+.038*flute*fade+.015*noise2(wp.xy*510.));
+        // Fade the flutes (and the fine grain) well before they fall under two pixels, so they do not crawl while walking.
+        float fade=1.-smoothstep(.0025,.007,fwidth(st.x));
+        float gfade=1.-smoothstep(.0008,.003,length(fwidth(wp.xy)));
+        c=base*(.72+.22*ao+.09*N.z+.038*flute*fade+.015*noise2(wp.xy*510.)*gfade);
         c=mix(c,reflected(wp,N,.31),.13*fresnel(V,N,.11));
       }else if(mode==29||mode==31||mode==30){
         float speck=noise2(wp.xy*450.+wp.z*190.);
@@ -462,12 +464,12 @@ class StoreRenderer {
     this.slowTime=dt>.034?this.slowTime+dt:Math.max(0,this.slowTime-dt);
     this.fastTime=dt>0&&dt<.020?this.fastTime+dt:0;
     if(this.slowTime>.9){this.walkScale=Math.max(.72,this.walkScale-.14);this.slowTime=0;}
-    if(this.fastTime>4){this.walkScale=Math.min(1,this.walkScale+.14);this.fastTime=0;}
+    if(this.fastTime>4){this.walkScale=Math.min(1.15,this.walkScale+.14);this.fastTime=0;}
     return this.walkScale;
   }
   draw(s,gpu,cam,moving=false,dt=0,shopperTime=0){
     const gl=this.gl,cv=gl.canvas,touch=this.touchDisplay.matches;
-    const scale=Math.min(devicePixelRatio||1,touch?(moving?this.motionScale(dt):1.15):1.7,(touch?1200:2100)/Math.max(cv.clientWidth,cv.clientHeight,1));
+    const scale=Math.min(devicePixelRatio||1,touch?(moving?this.motionScale(dt):this.walkScale):1.7,(touch?1200:2100)/Math.max(cv.clientWidth,cv.clientHeight,1));
     const w=Math.max(1,Math.round(cv.clientWidth*scale)),h=Math.max(1,Math.round(cv.clientHeight*scale));
     if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
     gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);

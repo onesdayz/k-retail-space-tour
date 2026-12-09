@@ -386,15 +386,18 @@ class Store:
         if fx > 0: pl = (bx0 + bp, by0, bx0 + depth - .02, by1)
         elif fx < 0: pl = (bx1 - depth + .02, by0, bx1 - bp, by1)
         else: pl = (bx0, by1 - depth + .02, bx1, by1 - bp)
+        upl = pl                                          # uprights use the full depth; the plinth is set back 5 mm inside them
+        if fx: pl = (pl[0] + (.005 if fx < 0 else 0), pl[1] + .027, pl[2] - (.005 if fx > 0 else 0), pl[3] - .027)
+        else: pl = (pl[0] + .027, pl[1] + .005, pl[2] - .027, pl[3])
         self.mesh.box(self.col(plinth), *pl[:2], 0, *pl[2:], .1)
         # side uprights
         up = self.col("#d8d3ca")
         if fx:
             for yy in (by0, by1 - .025):
-                self.mesh.box(up, pl[0], yy, 0, pl[2], yy + .025, height - .02)
+                self.mesh.box(up, upl[0], yy, 0, upl[2], yy + .025, height - .02)
         else:
             for xx in (bx0, bx1 - .025):
-                self.mesh.box(up, xx, pl[1], 0, xx + .025, pl[3], height - .02)
+                self.mesh.box(up, xx, upl[1], 0, xx + .025, upl[3], height - .02)
         shelf = self.col(shelf_col, 11)
         edge = self.col(edge_col or "#c9c3b7")
         for lv in levels:
@@ -404,9 +407,10 @@ class Store:
             else: s = (bx0 + .025, by1 - bp - sd, bx1 - .025, by1 - bp)
             self.mesh.box(shelf, s[0], s[1], lv - .025, s[2], s[3], lv)
             # price rail
-            if fx > 0: self.mesh.box(edge, s[2] - .01, s[1], lv - .05, s[2], s[3], lv)
-            elif fx < 0: self.mesh.box(edge, s[0], s[1], lv - .05, s[0] + .01, s[3], lv)
-            else: self.mesh.box(edge, s[0], s[1], lv - .05, s[2], s[1] + .01, lv)
+            # price rail sits proud of the shelf front and top (no coplanar faces, so no z-fighting while walking)
+            if fx > 0: self.mesh.box(edge, s[2], s[1] + .002, lv - .05, s[2] + .012, s[3] - .002, lv + .006)
+            elif fx < 0: self.mesh.box(edge, s[0] - .012, s[1] + .002, lv - .05, s[0], s[3] - .002, lv + .006)
+            else: self.mesh.box(edge, s[0] + .002, s[1] - .012, lv - .05, s[2] - .002, s[1], lv + .006)
             if pool:
                 clearance = (levels[levels.index(lv) + 1] - lv - .06) if lv != levels[-1] else max_h
                 angle = math.atan2(fx, fy)
@@ -553,7 +557,7 @@ class Store:
 
     def end_cap(self, x0, y0, x1, y1, facing_y, pool, height=1.45, sign=None, color="#c8962e"):
         self.footprint(x0, y0, x1, y1)
-        self.mesh.box(self.col(color, 24), x0, y0, 0, x1, y1, .1)
+        self.mesh.box(self.col(color, 24), x0 + .006, y0 + .006, 0, x1 - .006, y1 - .006, .1)   # inset: no shared faces with the gondola
         back = (y1 - .04, y1) if facing_y < 0 else (y0, y0 + .04)
         self.mesh.box(self.col("#f4f1ec"), x0, back[0], 0, x1, back[1], height)
         shelf = self.col("#fbfaf8", 11)
@@ -769,7 +773,7 @@ class Store:
             m.quad(glass, [d0 - 1.0, y0 + .05, .05], [1.0, 0, 0], [0, 0, 2.3], [0, -1, 0], ao=1.)
             m.quad(glass, [d1, y0 + .05, .05], [x1 - .1 - d1, 0, 0], [0, 0, 2.3], [0, -1, 0], ao=1.)
             for xx in (d0 - 1.0, d0, d1, x1 - .1):
-                m.box(mull, xx - .02, y0, 0, xx + .02, y0 + .1, 2.4)
+                m.box(mull, xx - .02, y0 - .006, 0, xx + .02, y0 + .106, 2.4)                 # proud of the shell faces (no z-fighting)
             m.box(sw, x0, y0, 2.4, x1, y0 + .1, H)                           # header over the front
             self.footprint(x0, y0, d0, y0 + .1); self.footprint(d1, y0, x1, y0 + .1)
             name = "LIVE STUDIO" if len(studios) == 1 else f"LIVE {k + 1}"
