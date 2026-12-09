@@ -35,7 +35,7 @@ class ShelfProducts {
         float sky=clamp(.73+.22*sqrt(max(light.x,0.))+.13*N.z,.55,1.14);
         pixel=vec4(c*sky+.015,1.);return;
       }
-      if(family==1 && local.z<.34){c=mix(vec3(.072,.095,.175),c,.19);}
+      if(family==1 && local.z<.34){c*=.86;}   // carton sides keep the pack's own colour (was a near-black navy that read as black/white boxes from an angle)
       if(abs(N.z)>.89){c=mix(c,texture(packages,rect.xy+vec2(.76,1.-z)*rect.zw).rgb,.74);}
       float illuminance=mix(light.x,light.y,smoothstep(-.12,.91,N.z));
       float gain=clamp(.69+.34*sqrt(max(illuminance,.0)),.66,1.23);
@@ -44,6 +44,8 @@ class ShelfProducts {
       vec2 panel=vec2((floor(wp.x/(room.x/3.))+.45)*room.x/3.,(floor(wp.y/(room.y/4.))+.5)*room.y/4.);
       vec3 lamp=normalize(vec3(panel-wp.xy,3.04-wp.z));float shapeLight=.86+.20*smoothstep(-.54,.88,dot(N,lamp));
       c*=gain*shapeLight*contact*mix(vec3(1.015,1.01,.997),vec3(1.06,.995,.916),warmth);
+      float wallBay=1.-smoothstep(.5,.8,min(min(wp.x,room.x-wp.x),room.y-wp.y));
+      c*=1.+.09*wallBay;   // wall bays: lit by the LED line under each shelf front
       float rough=family==1?.59:family==2?.35:.23;
       float gloss=family==1?.18:family==2?.33:.64;
       float ridges=local.w;

@@ -62,8 +62,12 @@ def norm(v):
 
 # --------------------------------------------------------------------------------------------
 # Sign atlas
+SIGN_SCALE = 1.6          # print density of every sign / panel (x the physical ppm)
+TEX_MAX = 8192            # largest texture side the desktop tour uploads
+
+
 class Atlas:
-    def __init__(self, w=4096, h=4096):
+    def __init__(self, w=8192, h=8192):
         self.img = Image.new("RGB", (w, h), "#ffffff")
         self.w, self.h = w, h
         self.x = self.y = self.row = 0
@@ -93,7 +97,7 @@ def fit(d, text, path, max_w, size):
 
 def panel(w_m, h_m, bg, lines, ppm=260, max_px=1800, border=None, align="mm", stripe=None):
     """A printed panel sized to its physical aspect. lines: (text, fontpath, rel_size, colour, rel_y)."""
-    s = min(ppm, max_px / max(w_m, h_m))
+    s = min(ppm, max_px / max(w_m, h_m)) * SIGN_SCALE
     w, h = max(8, round(w_m * s)), max(8, round(h_m * s))
     img = Image.new("RGB", (w, h), bg)
     d = ImageDraw.Draw(img)
@@ -138,26 +142,148 @@ def paste_fit(img, photo, box):
     img.paste(p, (x0 + (x1 - x0 - p.width) // 2, y0 + (y1 - y0 - p.height) // 2))
 
 
+# official logos: brand logo (from the brand site, or cropped from the proposal PDF packaging) + company logo
+BRAND_LOGOS = [("ckd.png", None), ("wzbio.png", None), ("dayson.png", None), ("neumed.png", None),
+               ("evercollagen.png", "newtree.png"), ("bnrthin.png", "acebiome.png"), ("extreme.png", None)]
+
+
+# ver01 brand bays (CKD yellow / WZBIO navy): the header and bulkhead in the brand colour with the logo
+# knocked out, the wall behind the shelves in the brand colour (CKD: warm cream with oak shelves).
+def hexmix(a, b, t):
+    """Blend two hex colours (t = share of b)."""
+    pa = [int(a[k:k + 2], 16) for k in (1, 3, 5)]
+    pb = [int(b[k:k + 2], 16) for k in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(pa, pb))
+
+
+# department-store treatment of the brand street: one warm ivory / greige / champagne-gold palette for every bay;
+# the brand colour survives only as a dusty, muted accent (fine lines, lettering)
+BRAND_MUTED = [hexmix(c, "#a89a86", .42) for c in BRAND_COLORS]
+BRAND_PANEL = [hexmix(c, "#f1ebe1", .9) for c in BRAND_LIGHT]                  # barely tinted ivory fluted panels
+CHAMPAGNE = "#c4a676"
+BRAND_INK = ["#1f3a7a", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff"]      # logo / text on the brand colour
+BRAND_WALL = ["#f5e4ae", "#22396f", "#4a3592", "#2f7d3b", "#c4176c", "#226f3d", "#b51f24"]     # back panel behind the shelves
+BRAND_SHELF = ["#e2c08f", "#fbfaf8", "#fbfaf8", "#fbfaf8", "#fbfaf8", "#fbfaf8", "#fbfaf8"]    # shelf boards
+BRAND_BULK = ["#e9a800", "#1d3466", "#4b3796", "#327f3d", "#d4176f", "#257540", "#c4171d"]     # header / bulkhead colour
+
+
+def logo_ink(logo, ink):
+    """The official logo knocked out in one colour (white on the brand colour, as on the ver01 WZBIO header)."""
+    if ink is None:
+        return logo
+    solid = Image.new("RGBA", logo.size, ink)
+    solid.putalpha(logo.split()[3])
+    return solid
+
+
+def card(img, box, r=10):
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([int(v) for v in box], r, fill="#ffffff")
+
+
+# metallic sign plates: gradient top/mid/bottom, bevel, letter shadow, letter ink, sub-line ink
+SHEEN = {
+    "gold": ((226, 199, 140), (200, 162, 90), (172, 132, 66), (240, 222, 178), (120, 88, 38), (255, 255, 255), (255, 246, 222)),
+    "blue": ((92, 146, 210), (29, 91, 171), (16, 62, 120), (172, 204, 242), (8, 36, 78), (255, 255, 255), (222, 236, 252)),
+    "lavender": ((240, 233, 253), (205, 189, 242), (174, 154, 224), (252, 249, 255), (255, 255, 255), (42, 36, 56), (62, 54, 82)),
+}
+
+
+def gold_sign(text, w_m, h_m, ppm=300, sub=None, tone="gold", font_path=None):
+    """Sign plate in one flat colour with lettering (no painted sheen or outline); hung in the room it gets the
+    metal finish, so reflections come from the shader."""
+    s = ppm * SIGN_SCALE
+    w, h = round(w_m * s), round(h_m * s)
+    top, mid, bot, bevel, shadow, ink, sub_ink = SHEEN[tone]
+    img = Image.new("RGB", (w, h), mid)                                         # flat colour: the metal finish
+    d = ImageDraw.Draw(img)                                                    # in the shader adds the reflections
+    font_path = font_path or (FB if any(ord(ch) > 0x3000 for ch in text) else SEG)
+    ty = h * (.4 if sub else .5)
+    f = fit(d, text, font_path, w * .86, int(h * (.42 if sub else .5)))
+    d.text((w / 2 + h * .012, ty + h * .018), text, font=f, fill=shadow, anchor="mm")
+    d.text((w / 2, ty), text, font=f, fill=ink, anchor="mm")
+    if sub:
+        fs = fit(d, sub, SEG, w * .8, int(h * .17))
+        d.text((w / 2, h * .78), sub, font=fs, fill=sub_ink, anchor="mm")
+    return img
+
+
+# category themes for the READY YOUNG / K-Beauty gondolas: (title, sub)
+RY_THEMES = [("멀티비타민", "DAILY VITAMIN"), ("장건강 유산균", "PROBIOTICS"), ("오메가3 · 혈행", "OMEGA-3"),
+             ("저분자 콜라겐", "COLLAGEN"), ("기능성 스킨케어", "DERMA CARE"), ("데일리 선케어", "SUN CARE"),
+             ("눈 건강 · 루테인", "EYE CARE"), ("면역 · 홍삼", "IMMUNE")]
+KB_THEMES = [("SKIN CARE", "스킨케어"), ("MAKEUP", "메이크업"), ("SUN CARE", "선케어"), ("CLEANSING", "클렌징"),
+             ("MASK PACK", "마스크팩"), ("HAIR & BODY", "헤어 · 바디"), ("BEST PICKS", "베스트"), ("NEW IN", "신상품")]
+
+
+def theme_sign(zone, k, w_m, h_m=.26):
+    """Small flat category sign for a gondola end: READY YOUNG white with blue type and the cross mark,
+    K-Beauty lavender with the serif wordmark style."""
+    s = 300 * SIGN_SCALE
+    w, h = max(8, round(w_m * s)), max(8, round(h_m * s))
+    if zone == "ready":
+        title, sub = RY_THEMES[k % len(RY_THEMES)]
+        img = Image.new("RGB", (w, h), "#ffffff")
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, h * .88, w, h), fill=RY)
+        r, t, cx, cy = h * .16, h * .16 * .42, w * .12, h * .42
+        lw = max(2, int(r * .22))
+        d.rounded_rectangle((cx - t, cy - r, cx + t, cy + r), t * .6, outline=RY, width=lw)
+        d.rounded_rectangle((cx - r, cy - t, cx + r, cy + t), t * .6, outline=RY, width=lw)
+        d.rectangle((cx - t + lw, cy - t + lw, cx + t - lw, cy + t - lw), fill="#ffffff")
+        f = fit(d, title, FB, w * .72, int(h * .4))
+        d.text((w * .57, h * .36), title, font=f, fill=RY, anchor="mm")
+        fs = fit(d, sub + "  ·  레디영", FB, w * .72, int(h * .16))
+        d.text((w * .57, h * .7), sub + "  ·  레디영", font=fs, fill="#5d6f8a", anchor="mm")
+    else:
+        title, sub = KB_THEMES[k % len(KB_THEMES)]
+        img = Image.new("RGB", (w, h), KB_DARK)
+        d = ImageDraw.Draw(img)
+        f = fit(d, title, GZ, w * .86, int(h * .44))
+        d.text((w / 2, h * .38), title, font=f, fill=KB_INK, anchor="mm")
+        fs = fit(d, sub + "  ·  K-Beauty", FB, w * .8, int(h * .18))
+        d.text((w / 2, h * .76), sub + "  ·  K-Beauty", font=fs, fill=KB_INK, anchor="mm")
+    return img
+
+
+def brand_logo(name):
+    return Image.open(os.path.join(BRAND_ASSETS, "logos", name)).convert("RGBA")
+
+
+def paste_logo(img, logo, cx, cy, max_w, max_h):
+    s = min(max_w / logo.width, max_h / logo.height)
+    lg = logo.resize((max(1, round(logo.width * s)), max(1, round(logo.height * s))), Image.LANCZOS)
+    img.paste(lg, (round(cx - lg.width / 2), round(cy - lg.height / 2)), lg)
+    return lg.width
+
+
 def brand_header(i, w_m, h_m, col, name, wordmark, wfont, sub, ppm=320):
-    """Header sign: official brand name in the packaging colour, with the real product shots either side."""
-    s = min(ppm, 1800 / max(w_m, h_m))
+    """Header sign: the official brand logo alone on white with a fine muted brand line."""
+    s = min(ppm, 1800 / max(w_m, h_m)) * SIGN_SCALE
     w, h = max(8, round(w_m * s)), max(8, round(h_m * s))
     img = Image.new("RGB", (w, h), "#ffffff")
     d = ImageDraw.Draw(img)
     d.rectangle((0, h * .9, w, h), fill=col)
-    ph = BRAND_PHOTOS[i]
-    paste_fit(img, brand_photo(ph[0]), (w * .02, h * .06, w * .2, h * .86))
-    paste_fit(img, brand_photo(ph[-1] if len(ph) > 1 else ph[0]), (w * .8, h * .06, w * .98, h * .86))
-    fw = fit(d, name, FB, w * .56, int(h * .42))
-    d.text((w / 2, h * .36), name, font=fw, fill=col, anchor="mm")
-    fs = fit(d, f"{wordmark}  ·  {sub}", FB, w * .56, int(h * .15))
-    d.text((w / 2, h * .74), f"{wordmark}  ·  {sub}", font=fs, fill="#5d574b", anchor="mm")
+    main, corp = BRAND_LOGOS[i]
+    k = {0: .72, 1: .72, 2: .6, 6: .8}.get(i, 1.0)                             # wide logos (CKD, WZBIO, DAYS ON, EXTREME) a size down
+    paste_logo(img, brand_logo(main), w / 2, h * .45, w * .56 * k, h * .62 * k)  # official brand logo only, centred
+    return img
+
+
+def logo_panel(i, w_m, h_m, bg="#f7f3ec", cy=.5, fill=.7, stripe=True, ppm=360):
+    """Brand name shown as the official logo (no typed name) on an ivory plate with a champagne line."""
+    s = min(ppm, 1800 / max(w_m, h_m)) * SIGN_SCALE
+    w, h = max(8, round(w_m * s)), max(8, round(h_m * s))
+    img = Image.new("RGB", (w, h), bg)
+    if stripe:
+        ImageDraw.Draw(img).rectangle((0, h * .94, w, h), fill=CHAMPAGNE)
+    paste_logo(img, brand_logo(BRAND_LOGOS[i][0]), w / 2, h * cy, w * .84, h * fill)
     return img
 
 
 def brand_counter_face(i, w_m, h_m, col, name, wordmark, ppm=300):
     """Counter front: a row of the brand's real product shots over a colour band with the brand name."""
-    s = min(ppm, 1800 / max(w_m, h_m))
+    s = min(ppm, 1800 / max(w_m, h_m)) * SIGN_SCALE
     w, h = max(8, round(w_m * s)), max(8, round(h_m * s))
     img = Image.new("RGB", (w, h), "#ffffff")
     d = ImageDraw.Draw(img)
@@ -165,15 +291,16 @@ def brand_counter_face(i, w_m, h_m, col, name, wordmark, ppm=300):
     n = len(ph)
     for k, f in enumerate(ph):
         paste_fit(img, brand_photo(f), (w * k / n + 4, 4, w * (k + 1) / n - 4, h * .66))
-    d.rectangle((0, h * .7, w, h), fill=col)
-    ft = fit(d, f"{name}  {wordmark}", FB, w * .9, int(h * .2))
-    d.text((w / 2, h * .85), f"{name}  {wordmark}", font=ft, fill="#ffffff", anchor="mm")
+    d.rectangle((0, h * .7, w, h * .74), fill=col)
+    lw = paste_logo(img, brand_logo(BRAND_LOGOS[i][0]), w * .3, h * .87, w * .36, h * .2)   # official logo on white
+    ft = fit(d, name, FB, w * .3, int(h * .16))
+    d.text((w * .68, h * .87), name, font=ft, fill=col, anchor="mm")
     return img
 
 
 def ry_logo(w_m, h_m, bg, fg, sub=None, ppm=300):
     """Ready Young sign after its logo: blue rounded-cross badge followed by the word 레디영."""
-    s = min(ppm, 1800 / max(w_m, h_m))
+    s = min(ppm, 1800 / max(w_m, h_m)) * SIGN_SCALE
     w, h = max(8, round(w_m * s)), max(8, round(h_m * s))
     img = Image.new("RGB", (w, h), bg)
     d = ImageDraw.Draw(img)
@@ -278,7 +405,9 @@ class Mesh:
 def ambient(p, n):
     """Cheap occlusion: darker toward the floor and on faces looking down."""
     z = p[2]
-    a = .42 + .58 * min(1, max(0, z) / .55)
+    # only the floor contact is darkened; vertices sit at the ends of tall faces, so a steep ramp here
+    # spread a grey gradient over whole shelf ends and walls
+    a = .78 + .22 * min(1, max(0, z) / .3)
     if n[2] < -.5:
         a *= .72
     if z > H - .05:
@@ -312,12 +441,12 @@ class Store:
     def footprint(self, x0, y0, x1, y1):
         self.foot.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
 
-    def sign_face(self, key, img, cx, cy, z0, w, h, facing, depth=0.0, feature=None):
+    def sign_face(self, key, img, cx, cy, z0, w, h, facing, depth=0.0, feature=None, finish="matte"):
         """Printed rectangle centred at (cx,cy) facing direction 'facing' (unit 2D vector)."""
         fx, fy = facing
         sx, sy = -fy, fx                      # to the viewer's right when looking at the face
         p0 = [cx - sx * w / 2 + fx * depth, cy - sy * w / 2 + fy * depth, z0]
-        self.mesh.quad(self.printed(key, img, feature), p0, [sx * w, sy * w, 0], [0, 0, h], [fx, fy, 0], ao=1.)
+        self.mesh.quad(self.printed(key, img, feature, finish), p0, [sx * w, sy * w, 0], [0, 0, h], [fx, fy, 0], ao=1.)
 
     # ---- products
     def sku_dims(self, sid, max_h):
@@ -325,6 +454,8 @@ class Store:
         shape, aspect = sku["shape"], sku["aspect"]
         base = {"drop": .11, "toner": .16, "jar": .065, "tube": .15, "pump": .15, "tin": .125,
                 "box": .12 if aspect > 1 else .16, "vial": .11, "airless": .14}[shape]
+        if sku["name"].startswith("레디영"):            # READY YOUNG packs read larger so their labels show
+            base *= 1.4
         h = min(base, max_h)
         w = h * aspect
         if shape == "box" and w > .2:
@@ -361,7 +492,7 @@ class Store:
     # ---- fixtures
     def shelf_unit(self, x0, y0, x1, y1, facing, pool, height=2.45, levels=(.12, .5, .88, 1.26, 1.64, 2.02),
                    back_col="#f2efe9", shelf_col="#f7f5f1", edge_col=None, depth=None, header=None, fluted=False,
-                   max_h=.27, plinth="#d9d4ca", bulkhead=True):
+                   max_h=.27, plinth="#d9d4ca", bulkhead=True, bulk_col="#fbfaf7", edge_metal=False):
         """Wall bay: back panel on the wall side, shelves facing 'facing' (+x,-x,-y)."""
         fx, fy = facing
         self.footprint(x0, y0, x1, y1)
@@ -399,7 +530,7 @@ class Store:
             for xx in (bx0, bx1 - .025):
                 self.mesh.box(up, xx, upl[1], 0, xx + .025, upl[3], height - .02)
         shelf = self.col(shelf_col, 11)
-        edge = self.col(edge_col or "#c9c3b7")
+        edge = self.col(edge_col or "#c9c3b7", 38 if edge_metal else 0, "metal" if edge_metal else "matte")
         for lv in levels:
             sd = .36 if lv > .3 else depth - .06
             if fx > 0: s = (bx0 + bp, by0 + .025, bx0 + bp + sd, by1 - .025)
@@ -411,6 +542,11 @@ class Store:
             if fx > 0: self.mesh.box(edge, s[2], s[1] + .002, lv - .05, s[2] + .012, s[3] - .002, lv + .006)
             elif fx < 0: self.mesh.box(edge, s[0] - .012, s[1] + .002, lv - .05, s[0], s[3] - .002, lv + .006)
             else: self.mesh.box(edge, s[0] + .002, s[1] - .012, lv - .05, s[2] - .002, s[1], lv + .006)
+            if lv > .3:                                   # indirect LED line under the shelf front, washing the row below
+                led = self.col("#fff6e6", 8, e=2.4)
+                if fx > 0: self.mesh.box(led, s[2] - .05, s[1] + .02, lv - .033, s[2] - .03, s[3] - .02, lv - .025)
+                elif fx < 0: self.mesh.box(led, s[0] + .03, s[1] + .02, lv - .033, s[0] + .05, s[3] - .02, lv - .025)
+                else: self.mesh.box(led, s[0] + .02, s[1] + .03, lv - .033, s[2] - .02, s[1] + .05, lv - .025)
             if pool:
                 clearance = (levels[levels.index(lv) + 1] - lv - .06) if lv != levels[-1] else max_h
                 angle = math.atan2(fx, fy)
@@ -418,7 +554,7 @@ class Store:
                 elif fx < 0: self.row(s[0], s[1] + .03, s[0], s[3] - .03, lv, angle, pool, depth=sd, max_h=min(max_h, clearance))
                 else: self.row(s[0] + .03, s[1], s[2] - .03, s[1], lv, angle, pool, depth=sd, max_h=min(max_h, clearance))
         if bulkhead:
-            self.bulkhead(bx0, by0, bx1, by1, facing, height, header)
+            self.bulkhead(bx0, by0, bx1, by1, facing, height, header, bulk_col)
 
     def globe(self, cx, cy, cz, r, group, seg=18):
         """Sphere from stacked cylinder slices (the mesh only offers boxes, quads and cylinders)."""
@@ -444,44 +580,77 @@ class Store:
             self.leaf(x, y, z, rng.uniform(0, 2 * math.pi), math.radians(rng.uniform(25, 70)),
                       rng.uniform(.22, .38) * size, rng.uniform(.07, .11) * size, color or rng.choice(self.LEAF_GREENS))
 
-    def potted(self, x, y, z, kind, rng):
-        """A small light ceramic pot with one of five airy plant types."""
+    LEAF_TONES = ["#5f8f45", "#6e9c4c", "#7aa857", "#58843f", "#86b062", "#4f7a3a"]
+
+    def blade(self, x, y, z, ang, tilt, length, width, color, droop=0.0):
+        """Leaf with a natural arch: base half rises at 'tilt', the tip half bends down by 'droop'."""
+        if droop <= 0:
+            self.leaf(x, y, z, ang, tilt, length, width, color); return
+        l1 = length * .55
+        self.leaf(x, y, z, ang, tilt, l1 * 1.15, width, color)
+        ct, st_ = math.cos(tilt), math.sin(tilt)
+        sa, ca = math.sin(ang), math.cos(ang)
+        ex, ey, ez = x + sa * ct * l1, y + ca * ct * l1, z + st_ * l1
+        self.leaf(ex, ey, ez, ang, tilt - droop, length * .55, width * .82, color)
+
+    def pot_body(self, x, y, z, r, h, col, finish=24):
+        """Tapered ceramic pot: narrower foot, rolled rim, dark soil with a little bark mulch."""
         m = self.mesh
-        pot = rng.choice(["#fbfaf7", "#f3ede3", "#efe6d8", "#f6f1f7"])
+        m.cyl(self.col(col, finish), x, y, z, z + h * .18, r * .82, 24)
+        m.cyl(self.col(col, finish), x, y, z + h * .18, z + h * .55, r * .91, 24)
+        m.cyl(self.col(col, finish), x, y, z + h * .55, z + h * .94, r, 24)
+        m.cyl(self.col(col, finish), x, y, z + h * .94, z + h, r * 1.05, 24)              # rim
+        m.cyl(self.col("#3b2e24", 0), x, y, z + h * .9, z + h * .955, r * .96, 20)          # soil
+        m.cyl(self.col("#7a5a3e", 0), x, y, z + h * .955, z + h * .96, r * .6, 12)         # mulch
+        return z + h * .95
+
+    def potted(self, x, y, z, kind, rng):
+        """Small ceramic pot with one of five plant types, leaves in mixed greens with arching blades."""
+        pot = rng.choice(["#f4f1ea", "#ece4d6", "#e2d6c3", "#d9cfc2", "#f1ece6"])
         r = rng.uniform(.085, .11)
-        m.cyl(self.col(pot, 24), x, y, z, z + .15, r, 20)
-        m.cyl(self.col("#d9cbb4", 24), x, y, z + .145, z + .155, r + .008, 20)       # rim
-        top = z + .15
-        g = rng.choice(self.LEAF_GREENS)
-        if kind == 0:                                     # rosette: short, wide, low leaves
-            for k in range(14):
-                self.leaf(x, y, top, 2 * math.pi * k / 14 + rng.uniform(-.2, .2), math.radians(rng.uniform(15, 45)), .12, .06, g)
-        elif kind == 1:                                   # grass: slim upright blades
-            for k in range(18):
-                self.leaf(x + rng.uniform(-.03, .03), y + rng.uniform(-.03, .03), top, rng.uniform(0, 6.28),
-                          math.radians(rng.uniform(62, 84)), rng.uniform(.28, .42), .025, "#a9cf7f")
-        elif kind == 2:                                   # trailing pothos: leaves spill over the rim
-            for k in range(12):
+        top = self.pot_body(x, y, z, r, .16, pot, rng.choice([0, 24]))
+        tones = self.LEAF_TONES
+        if kind == 0:                                     # echeveria-like rosette: layered fleshy leaves
+            for ring, (n, ln, tl) in enumerate(((14, .13, 18), (11, .1, 32), (8, .07, 50))):
+                for k in range(n):
+                    self.leaf(x, y, top + ring * .012, 2 * math.pi * (k + ring * .5) / n, math.radians(tl + rng.uniform(-6, 6)),
+                              ln, ln * .55, ["#8fae86", "#9cb894", "#a7c2a0"][ring])
+        elif kind == 1:                                   # snake plant: stiff upright variegated blades
+            for k in range(11):
                 a = rng.uniform(0, 6.28)
-                self.leaf(x + math.sin(a) * r * .8, y + math.cos(a) * r * .8, top, a, math.radians(rng.uniform(-55, -10)), rng.uniform(.14, .22), .07, g)
-            for k in range(5):
-                self.leaf(x, y, top, rng.uniform(0, 6.28), math.radians(rng.uniform(30, 60)), .12, .06, g)
-        elif kind == 3:                                   # flowering: leaves plus pink / white petals
-            for k in range(8):
-                self.leaf(x, y, top, rng.uniform(0, 6.28), math.radians(rng.uniform(20, 50)), .13, .05, g)
-            petal = rng.choice(["#f7c9d6", "#ffffff", "#f6d9a8", "#e4d4f6"])
-            for f in range(5):
-                fx, fy, fz = x + rng.uniform(-.06, .06), y + rng.uniform(-.06, .06), top + rng.uniform(.12, .22)
-                m.cyl(self.col("#7fa860", 0), fx, fy, top, fz, .004, 4)
-                for k in range(5):
-                    self.leaf(fx, fy, fz, 2 * math.pi * k / 5, math.radians(20), .045, .035, petal)
-        else:                                             # eucalyptus: airy stems with round sage leaves
-            for s_ in range(4):
+                self.leaf(x + rng.uniform(-.03, .03), y + rng.uniform(-.03, .03), top, a, math.radians(rng.uniform(74, 88)),
+                          rng.uniform(.3, .46), rng.uniform(.035, .05), rng.choice(["#4d6f3c", "#5b7d44", "#6f8f50"]))
+        elif kind == 2:                                   # pothos: heart leaves spilling over the rim
+            for k in range(16):
                 a = rng.uniform(0, 6.28)
-                for k in range(5):
-                    h = top + .05 + k * .06
-                    self.leaf(x + math.sin(a) * k * .015, y + math.cos(a) * k * .015, h, a + rng.uniform(-1, 1),
-                              math.radians(rng.uniform(10, 40)), .06, .05, "#a8c3b0")
+                self.blade(x + math.sin(a) * r * .7, y + math.cos(a) * r * .7, top, a, math.radians(rng.uniform(5, 30)),
+                           rng.uniform(.16, .26), .075, rng.choice(tones), droop=math.radians(rng.uniform(50, 85)))
+            for k in range(7):
+                self.blade(x, y, top, rng.uniform(0, 6.28), math.radians(rng.uniform(35, 60)), .13, .07, rng.choice(tones), droop=.4)
+        elif kind == 3:                                   # flowering orchid-like: leaves plus arching flower spikes
+            for k in range(7):
+                self.blade(x, y, top, rng.uniform(0, 6.28), math.radians(rng.uniform(15, 35)), .15, .055, rng.choice(tones), droop=.5)
+            petal = rng.choice(["#f7d3de", "#ffffff", "#f3e2c2", "#e7dcf5"])
+            for f in range(3):
+                fx, fy, fz = x + rng.uniform(-.05, .05), y + rng.uniform(-.05, .05), top + rng.uniform(.18, .28)
+                self.mesh.cyl(self.col("#6f8f4e", 0), fx, fy, top, fz, .003, 4)
+                for b in range(4):
+                    bz = fz - b * .035
+                    bx_, by_ = fx + .02 * b, fy
+                    for k in range(5):
+                        self.leaf(bx_, by_, bz, 2 * math.pi * k / 5 + b, math.radians(15), .035, .03, petal)
+                    self.leaf(bx_, by_, bz + .002, 0, math.radians(80), .008, .008, "#e6b54a")
+        else:                                             # eucalyptus: airy stems with paired round leaves
+            for s_ in range(5):
+                a = rng.uniform(0, 6.28)
+                lean = rng.uniform(.01, .025)
+                for k in range(7):
+                    h = top + .04 + k * .05
+                    px, py = x + math.sin(a) * k * lean, y + math.cos(a) * k * lean
+                    for side in (-1, 1):
+                        self.leaf(px, py, h, a + side * 1.3 + rng.uniform(-.3, .3), math.radians(rng.uniform(5, 30)),
+                                  .045, .04, rng.choice(["#9fbaa6", "#a8c3b0", "#93b09b"]))
+                self.mesh.cyl(self.col("#8a9a7c", 0), x, y, top, top + .36, .003, 4)
 
     def trough(self, x0, y0, x1, y1, z):
         """Light pots spaced along the gondola top (airy, not a heavy hedge)."""
@@ -491,16 +660,32 @@ class Store:
             yy = y0 + (y1 - y0) * (k + .5) / n
             self.potted((x0 + x1) / 2 + rng.uniform(-.1, .1), yy, z, rng.randrange(5), rng)
 
-    def floor_plant(self, x, y, h=1.6, pot="#f1eee8"):
-        """Potted tree: glossy pot, trunk and three leafy crowns."""
+    def floor_plant(self, x, y, h=1.6, pot="#f1eee8", room=None):
+        """Fiddle-leaf / ficus tree: tapered glossy pot with soil, a branching trunk and arching leaves in mixed greens."""
         rng = random.Random(int(x * 31 + y * 17))
         self.footprint(x - .24, y - .24, x + .24, y + .24)
-        self.mesh.cyl(self.col(pot, 24), x, y, 0, .46, .24, 24)
-        self.mesh.cyl(self.col("#cdbfa8", 0), x, y, .44, .46, .22, 20)
-        self.mesh.cyl(self.col("#9a7a5c", 32), x, y, .46, h - .3, .022, 8)
-        for k in range(3):
-            cz = h - .45 + k * .2
-            self.foliage(x - .26, y - .26, x + .26, y + .26, cz, 16, rng, 1.15, rng.choice(["#8fc06a", "#9dc77a", "#a3c98a"]))
+        top = self.pot_body(x, y, 0, .24, .48, pot, 24)
+        trunk = self.col("#7d6249", 32)
+        self.mesh.cyl(trunk, x, y, top, h - .55, .022, 8)
+        tones = self.LEAF_TONES
+        for b in range(5):                                # branches with leaf clusters
+            a = 2 * math.pi * b / 5 + rng.uniform(-.4, .4)
+            bz = h - .75 + b * .1
+            reach = rng.uniform(.12, .2)
+            bx_, by_ = x + math.sin(a) * reach, y + math.cos(a) * reach
+            self.mesh.cyl(trunk, (x + bx_) / 2, (y + by_) / 2, bz - .1, bz + .05, .01, 6)
+            for k in range(11):
+                la = a + rng.uniform(-1.4, 1.4)
+                if room:                                  # keep the crown inside the walls around it
+                    tipx, tipy = bx_ + math.sin(la) * .26, by_ + math.cos(la) * .26
+                    if not (room[0] + .04 < tipx < room[2] - .04 and room[1] + .04 < tipy < room[3] - .04):
+                        la += math.pi
+                self.blade(bx_ + rng.uniform(-.05, .05), by_ + rng.uniform(-.05, .05), bz + rng.uniform(-.08, .22), la,
+                           math.radians(rng.uniform(10, 45)), rng.uniform(.17, .26), rng.uniform(.09, .13),
+                           rng.choice(tones), droop=math.radians(rng.uniform(25, 55)))
+        for k in range(10):                               # crown
+            self.blade(x + rng.uniform(-.06, .06), y + rng.uniform(-.06, .06), h - .2 + rng.uniform(0, .12), rng.uniform(0, 6.28),
+                       math.radians(rng.uniform(35, 70)), rng.uniform(.16, .22), .1, rng.choice(tones), droop=.5)
 
     def small_plant(self, x, y, z):
         rng = random.Random(int(x * 53 + y * 11))
@@ -514,11 +699,11 @@ class Store:
         self.mesh.cyl(cord, x, y, z + r - .01, z + r + .05, .035, 12)
         self.globe(x, y, z, r, shell)
 
-    def bulkhead(self, bx0, by0, bx1, by1, facing, height, header=None):
+    def bulkhead(self, bx0, by0, bx1, by1, facing, height, header=None, bulk_col="#fbfaf7"):
         """Closes a wall bay from the shelf top to the ceiling: header sign on the front, LED strip below."""
         fx, fy = facing
         m = self.mesh
-        m.box(self.col("#fbfaf7"), bx0, by0, height, bx1, by1, H)
+        m.box(self.col(bulk_col), bx0, by0, height, bx1, by1, H)
         led = self.col("#fff6e6", 8, e=2.4)
         if fx > 0: m.box(led, bx1 - .05, by0 + .02, height - .012, bx1 - .02, by1 - .02, height)
         elif fx < 0: m.box(led, bx0 + .02, by0 + .02, height - .012, bx0 + .05, by1 - .02, height)
@@ -530,18 +715,24 @@ class Store:
             elif fx < 0: self.sign_face(key, img, bx0, (by0 + by1) / 2, hz, by1 - by0, hh, (-1, 0), .002)
             else: self.sign_face(key, img, (bx0 + bx1) / 2, by0, hz, bx1 - bx0, hh, (0, -1), .002)
 
-    def gondola(self, x0, y0, x1, y1, pool, height=1.45, color="#f4f1ec", caps=(), cap_pool=None, cap_sign=None):
+    def gondola(self, x0, y0, x1, y1, pool, height=1.45, color="#f4f1ec", caps=(), cap_pool=None, cap_sign=None, ends=None, accent=None):
         """Island running along y with shelves on both long sides (faces -x and +x)."""
         self.footprint(x0, y0, x1, y1)
         cx = (x0 + x1) / 2
         body = self.col(color)
-        self.mesh.box(self.col("#d4cec3"), x0 + .03, y0 + .03, 0, x1 - .03, y1 - .03, .1)
+        self.mesh.box(self.col("#d4cec3"), x0 + .03, y0 + .03, 0, x1 - .03, y1 - .03, .1)   # plinth: zone colour
         self.mesh.box(body, cx - .03, y0, 0, cx + .03, y1, height)                 # spine
         self.mesh.box(self.col("#e6e1d8"), x0, y0, height, x1, y1, height + .03)    # top
         if y1 - y0 > 1.0:
             self.trough(x0, y0, x1, y1, height + .03)
         for yy in (y0, y1 - .03):
             self.mesh.box(body, x0, yy, 0, x1, yy + .03, height)
+        if accent:                                        # zone point colour: only a fine line along the top edge
+            self.mesh.box(self.col(accent, 24), x0 - .004, y0 - .004, height + .012, x1 + .004, y1 + .004, height + .038)   # proud of the top board on every face: no z-fighting
+        if ends:                                          # flat category signs on the end panels (nothing sticks out)
+            for side, (key, img) in zip((-1, 1), ends):
+                yy = y0 if side < 0 else y1
+                self.sign_face(key, img, (x0 + x1) / 2, yy, height - .29, x1 - x0 - .02, .28, (0, side), .002)   # same band as the end-cap signs: top meets the top board
         levels = (.12, .45, .78, 1.11)
         half = (x1 - x0) / 2 - .03
         shelf = self.col("#fbfaf8", 11)
@@ -555,25 +746,30 @@ class Store:
                 if side > 0: self.row(xb, y0 + .05, xb, y1 - .05, lv, ang, pool, depth=half, max_h=clearance)
                 else: self.row(xb, y1 - .05, xb, y0 + .05, lv, ang, pool, depth=half, max_h=clearance)
 
-    def end_cap(self, x0, y0, x1, y1, facing_y, pool, height=1.45, sign=None, color="#c8962e"):
+    def end_cap(self, x0, y0, x1, y1, facing_y, pool, height=1.45, sign=None, color="#c8962e", body="#f4f1ec"):
         self.footprint(x0, y0, x1, y1)
         self.mesh.box(self.col(color, 24), x0 + .006, y0 + .006, 0, x1 - .006, y1 - .006, .1)   # inset: no shared faces with the gondola
         back = (y1 - .04, y1) if facing_y < 0 else (y0, y0 + .04)
-        self.mesh.box(self.col("#f4f1ec"), x0, back[0], 0, x1, back[1], height)
+        self.mesh.box(self.col(body), x0, back[0], 0, x1, back[1], height)
+        for xa in (x0, x1 - .03):                         # full-height side panels: from the side the cap reads as one
+            self.mesh.box(self.col(body), xa, y0, .1, xa + .03, y1, height)   # flat block flush with the gondola
+        # same top board and zone line as the gondola it closes, so the coloured top runs on without a break
+        self.mesh.box(self.col("#e6e1d8"), x0, y0, height, x1, y1, height + .012)
+        self.mesh.box(self.col(color, 24), x0 - .004, y0 - .004, height + .012, x1 + .004, y1 + .004, height + .038)
         shelf = self.col("#fbfaf8", 11)
-        for lv in (.12, .45, .78, 1.11):
+        for lv in ((.12, .45, .78) if sign else (.12, .45, .78, 1.11)):
             if facing_y < 0:
-                self.mesh.box(shelf, x0, y0, lv - .02, x1, back[0], lv)
+                self.mesh.box(shelf, x0 + .03, y0, lv - .02, x1 - .03, back[0], lv)
                 self.row(x0 + .04, y0, x1 - .04, y0, lv, math.pi, pool, depth=back[0] - y0, max_h=.28)
             else:
-                self.mesh.box(shelf, x0, back[1], lv - .02, x1, y1, lv)
+                self.mesh.box(shelf, x0 + .03, back[1], lv - .02, x1 - .03, y1, lv)
                 self.row(x1 - .04, y1, x0 + .04, y1, lv, 0, pool, depth=y1 - back[1], max_h=.28)
-        if sign:                                          # header board flush with the end cap (nothing sticks out)
+        if sign:                                          # sign board set into the cap: its top is the cap's top, flat
             key, img = sign
-            z0, hh = height, .3
+            hh = .3
+            z0 = height - hh
             yy = y0 if facing_y < 0 else y1
-            self.mesh.box(self.col("#fbfaf7"), x0, y0, z0, x1, y1, z0 + hh)
-            self.mesh.box(self.col(color, 24), x0, y0, z0 - .02, x1, y1, z0)                      # thin colour line under the board
+            self.mesh.box(self.col(body), x0 + .03, y0, z0, x1 - .03, y1, height)
             self.sign_face(key, img, (x0 + x1) / 2, yy, z0 + .01, x1 - x0 - .02, hh - .02, (0, facing_y), .002)
 
     def counter(self, x0, y0, x1, y1, face_y, body="#3f3d39", top="#f2f0ec", h=.95, front=None):
@@ -585,14 +781,19 @@ class Store:
             yy = y1 if face_y > 0 else y0
             self.sign_face(key, img, (x0 + x1) / 2, yy, .18, (x1 - x0) * .86, h - .34, (0, face_y), .003)
 
-    def hanging_sign(self, key, img_front, img_back, cx, cy, w, h, facing=(0, -1), z0=2.3):
+    def mesh_sign_wall(self, key, img, cx, y, z0, w, h):
+        """Print facing -y laid 6 mm proud of a wall face, using the 'wall' finish so it shades like the paint
+        around it (no visible plate) and sits far enough out not to z-fight at grazing angles."""
+        self.sign_face(key, img, cx, y, z0, w, h, (0, -1), .006, finish="wall")
+
+    def hanging_sign(self, key, img_front, img_back, cx, cy, w, h, facing=(0, -1), z0=2.3, finish="matte"):
         fx, fy = facing
         t = .06
         x0, x1 = (cx - w / 2, cx + w / 2) if fx == 0 else (cx - t / 2, cx + t / 2)
         y0, y1 = (cy - t / 2, cy + t / 2) if fx == 0 else (cy - w / 2, cy + w / 2)
         self.mesh.box(self.col("#ffffff"), x0, y0, z0, x1, y1, z0 + h)
-        self.sign_face(key + "f", img_front, cx + fx * t / 2, cy + fy * t / 2, z0, w, h, (fx, fy), .002)
-        self.sign_face(key + "b", img_back, cx - fx * t / 2, cy - fy * t / 2, z0, w, h, (-fx, -fy), .002)
+        self.sign_face(key + "f", img_front, cx + fx * t / 2, cy + fy * t / 2, z0, w, h, (fx, fy), .002, finish=finish)
+        self.sign_face(key + "b", img_back, cx - fx * t / 2, cy - fy * t / 2, z0, w, h, (-fx, -fy), .002, finish=finish)
         rod = self.col("#3a3a3c", 12)
         for k in (-.42, .42):
             rx, ry = cx + (k * w if fx == 0 else 0), cy + (k * w if fx != 0 else 0)
@@ -643,6 +844,8 @@ class Store:
             for j in range(ny):
                 lx, ly = (i + .5) * px, (j + .5) * py
                 if in_street(lx, ly):
+                    if lx < W - px:                                            # street: only the row over the brand wall bays
+                        continue
                     m.cyl(trim, lx, ly, H - .012, H - .002, .085, 18, caps=False)
                     m.cyl(lamp, lx, ly, H - .014, H - .01, .062, 18)
                 else:                                                          # spot can hanging from the rail
@@ -662,6 +865,11 @@ class Store:
                 for yy in (y0 + .3, y1 - .3):
                     m.box(can, x - .004, yy - .004, 2.8, x + .004, yy + .004, H)
         self.street_top = street_top
+        # luminous ceiling panels over the seven brand counters (recessed light boxes, as the lit coffers in ver01)
+        for bx0, by0, bx1, by1 in L["boxes"]:
+            r = (bx0 - .3, by0 - .4, bx1 + .3, by1 + .4)
+            m.box(self.col("#f6f1e8", 0, feature="ceiling"), r[0] - .05, r[1] - .05, H - .06, r[2] + .05, r[3] + .05, H - .001)   # frame
+            m.box(self.col("#fffcf6", 8, e=2.05, feature="ceiling"), r[0], r[1], H - .075, r[2], r[3], H - .06)                # diffuser (softer, warmer: see shader)
         # storefront: glass with mullions, two openings, fascia sign outside
         ent, ext = L["entrance"], L["exit"]
         openings = sorted([(ent - .75, ent + .75), (ext - .65, ext + .65)])
@@ -701,42 +909,40 @@ class Store:
         for i in range(7):
             y0 = b0 + i * pitch
             ya, yb = y0 + .02, y0 + pitch - .02
-            bc, bl = BRAND_COLORS[i], BRAND_LIGHT[i]
+            bc, bl = BRAND_MUTED[i], BRAND_PANEL[i]
             bi, bif = BRAND_BI[i]
             head = brand_header(i, yb - ya, .42, bc, BRANDS[i], bi, bif, BRAND_SUB[i])
             self.shelf_unit(W - .6, ya, W, yb, (-1, 0), brand_pools[i], height=2.45,
-                            back_col=bl, fluted=True, header=(f"head{i}", head), edge_col=bc, max_h=.27)
+                            back_col=bl, fluted=True, header=(f"head{i}", head), edge_col="#d2aa62", edge_metal=True, max_h=.27)   # polished gold shelf sides
             # brand display counter: long side across the column (as the original 1.8 x 0.7 m
             # stations), standing 1.5 m in front of the bay so shoppers reach the wall shelves
             r = L["boxes"][i]
             cx0, cy0, cx1, cy1 = r
             ch = .9 if cx1 - cx0 > 1.2 else .85
             self.footprint(*r)
-            m.box(self.col(bc), cx0 + .04, cy0 + .04, 0, cx1 - .04, cy1 - .04, .08)
-            m.box(self.col(bl), cx0, cy0, .08, cx1, cy1, ch - .04)
+            m.box(self.col(CHAMPAGNE, 7, "metal"), cx0 + .04, cy0 + .04, 0, cx1 - .04, cy1 - .04, .08)   # champagne-gold plinth
+            m.box(self.col("#ece6dc"), cx0, cy0, .08, cx1, cy1, ch - .04)                              # warm greige body
             m.box(self.col("#f6f3ee", 24), cx0 - .02, cy0 - .02, ch - .04, cx1 + .02, cy1 + .02, ch)
             long = cx1 - cx0
-            for side, yy in ((1, cy1), (-1, cy0)):
-                img = brand_counter_face(i, long * .86, .42, bc, BRANDS[i], bi)
-                self.sign_face(f"ctr{i}{side}", img, (cx0 + cx1) / 2, yy, .22, long * .86, .42, (0, side), .003)
+            # long sides stay plain greige (no printed product panels)
             if L["towers"]:                                                   # 500 m2: lit brand tower on the aisle end
                 tx0, ty0, tx1, ty1 = L["towers"][i]
                 self.footprint(tx0, ty0, tx1, ty1)
-                m.box(self.col(bc), tx0, ty0, 0, tx1, ty1, 1.9)
+                m.box(self.col("#e9e2d7"), tx0, ty0, 0, tx1, ty1, 1.9)
                 m.box(self.col("#c49a55", 7, "metal"), tx0 - .01, ty0 - .01, 1.9, tx1 + .01, ty1 + .01, 1.94)
-                img = panel(.7, 1.3, bc, [(f"H{i + 1}", SEG, .16, "#fbe8bf", .16), (BRANDS[i], FB, .1, "#ffffff", .42),
-                                          ("건강기능식품", FR, .06, "#f3e6c8", .58)], ppm=300, stripe=("#c49a55", .03, "bottom"))
-                self.sign_face(f"tw{i}", img, tx0, (ty0 + ty1) / 2, .45, .7, 1.3, (-1, 0), .003)
+                img = panel(.7, 1.3, "#f7f3ec", [(f"H{i + 1}", SEG, .16, CHAMPAGNE, .16), ("건강기능식품", FR, .06, "#7a7266", .62)],
+                            ppm=300, stripe=(CHAMPAGNE, .03, "bottom"))
+                paste_logo(img, brand_logo(BRAND_LOGOS[i][0]), img.width / 2, img.height * .42, img.width * .8, img.height * .14)
+                self.sign_face(f"tw{i}", img, tx0, (ty0 + ty1) / 2, 1.9 - .05 - 1.3, .7, 1.3, (-1, 0), .003)
                 m.box(self.col("#fff7e6", 8, e=2.4), tx0 - .012, ty0 + .02, .3, tx0 - .002, ty0 + .05, 1.85)
                 m.box(self.col("#fff7e6", 8, e=2.4), tx0 - .012, ty1 - .05, .3, tx0 - .002, ty1 - .02, 1.85)
             else:
-                img = panel(cy1 - cy0, .42, bc, [(BRAND_BI[i][0], BRAND_BI[i][1], .34, "#ffffff", .5)], ppm=300)  # brand tag on the aisle end
-                self.sign_face(f"end{i}", img, cx0, (cy0 + cy1) / 2, .22, (cy1 - cy0) * .8, .42, (-1, 0), .003)
+                pass                                                          # counter ends stay plain (no logo)
             for px_ in (cx0 + .55, cx1 - .55):
                 self.pendant(px_, (cy0 + cy1) / 2, 2.25)
             mcx, mcy = (cx0 + cx1) / 2, (cy0 + cy1) / 2
             m.box(self.col("#f6f3ee", 24), mcx - .22, mcy - .03, ch + .14, mcx + .22, mcy + .03, ch + .17)
-            plate = panel(.4, .16, bc, [(bi, bif, .62, "#ffffff", .5)], ppm=400)
+            plate = logo_panel(i, .4, .16, fill=.7, stripe=False, ppm=500)
             for f in (-1, 1):
                 self.sign_face(f"bi{i}{f}", plate, mcx, mcy + f * .012, ch + .17, .4, .16, (0, f), .002)
             # a riser down the middle; packs face both long sides
@@ -752,14 +958,18 @@ class Store:
             elif kind == "lounge":
                 self.live_lounge(*rr)
             if kind == "wall" and rr[1] > D - .7 and rr[0] >= xr - .01:
-                img = panel(rr[2] - rr[0], .42, "#ffffff", [("건강기능식품 브랜드 스트리트", FB, .5, "#9a6a24", .5)], ppm=320, stripe=("#c49a55", .08, "bottom"))
-                self.shelf_unit(rr[0], rr[1], rr[2], rr[3], (0, -1), health_mix, back_col="#efe2c4", header=("hback", img))
+                img = panel(rr[2] - rr[0], .42, "#ffffff", [("건강기능식품" if rr[2] - rr[0] < 4.5 else "건강기능식품 브랜드 스트리트", FB, .5, "#a8823c", .5)], ppm=320, stripe=("#c8a25a", .08, "bottom"))
+                if rr[2] > W - .65:                                           # meets the brand wall: corner pier
+                    self.corner_pier(rr[2] - .6, rr[1], rr[2], rr[3], "#efe2c4")
+                    self.shelf_unit(rr[0], rr[1], rr[2] - .6, rr[3], (0, -1), health_mix, back_col="#efe2c4", bulkhead=False, edge_col="#d2aa62", edge_metal=True)
+                    self.bulkhead(rr[0], rr[1], rr[2], rr[3], (0, -1), 2.45, ("hback", img))
+                else:
+                    self.shelf_unit(rr[0], rr[1], rr[2], rr[3], (0, -1), health_mix, back_col="#efe2c4", header=("hback", img), edge_col="#d2aa62", edge_metal=True)
         # street sign at the entrance end
         hs_w = min(aisle + 1.6, W - xr - .6)
-        img = panel(hs_w, .46, "#9a6a24", [("건강기능식품 브랜드 스트리트", FB, .42, "#fff2d6", .38),
-                                          ("KOREA HEALTH BRANDS", SEG, .2, "#f3d9a4", .78)], ppm=300)
-        img2 = panel(hs_w, .46, "#9a6a24", [("출구 · 결제 →", FB, .42, "#fff2d6", .45)], ppm=300)
-        self.hanging_sign("hs", img, img2, xr + aisle / 2 + .3, front + .9, hs_w, .46, (0, -1), 2.3)
+        img = gold_sign("건강기능식품" if hs_w < 3.2 else "건강기능식품 브랜드 스트리트", hs_w, .46, sub="KOREA HEALTH BRANDS")        # champagne gold, as HEALTH PICK
+        img2 = gold_sign("출구 · 결제 →", hs_w, .46)
+        self.hanging_sign("hs", img, img2, xr + aisle / 2 + .3, front + .9, hs_w, .46, (0, -1), 2.3, finish="metal")
 
         # ---- live studios
         for k, s in enumerate(studios):
@@ -774,11 +984,16 @@ class Store:
             m.quad(glass, [d1, y0 + .05, .05], [x1 - .1 - d1, 0, 0], [0, 0, 2.3], [0, -1, 0], ao=1.)
             for xx in (d0 - 1.0, d0, d1, x1 - .1):
                 m.box(mull, xx - .02, y0 - .006, 0, xx + .02, y0 + .106, 2.4)                 # proud of the shell faces (no z-fighting)
-            m.box(sw, x0, y0, 2.4, x1, y0 + .1, H)                           # header over the front
-            self.footprint(x0, y0, d0, y0 + .1); self.footprint(d1, y0, x1, y0 + .1)
+            m.box(mull, d0 - 1.02, y0 - .006, 2.36, x1 - .08, y0 + .106, 2.4)              # dark head rail tying the mullions together
+            m.box(mull, d0 - 1.02, y0 - .006, .002, d0, y0 + .106, .05)                     # matching dark bottom rail under the glass
+            m.box(mull, d1, y0 - .006, .002, x1 - .08, y0 + .106, .05)
+            m.box(mull, d0, y0 - .006, .002, d1, y0 + .106, .012)                         # flush threshold across the doorway
+            m.box(sw, x0, y0, 2.4, x1, y0 + .1, H)                           # header over the front, same white as the side walls
             name = "LIVE STUDIO" if len(studios) == 1 else f"LIVE {k + 1}"
-            img = panel(3.6, .5, "#ffffff", [(name, SEG, .5, "#2b2b2d", .5, .06, "lm"), ("● ON AIR", SEG, .34, "#ff4a3d", .5, .94, "rm")], ppm=300, stripe=("#c49a55", .08, "bottom"))
-            self.sign_face(f"live{k}", img, (x0 + x1) / 2, y0, 2.48, 3.6, .5, (0, -1), .003)
+            hh = H - 2.4                                                     # black lettering painted on the header: the print covers the
+            tx = (d0 - 1.0 - x0 + .03) / (x1 - x0)                            # whole face, is shaded as the wall, and starts on the door mullion
+            img = panel(x1 - x0, hh, "#f4f1ec", [(name, SEG, .25 / hh, "#1f1f21", .5, tx, "lm")], ppm=300)
+            self.mesh_sign_wall(f"live{k}", img, (x0 + x1) / 2, y0, 2.4, x1 - x0, hh)
             # interior: backdrop, host desk, ring light, soft boxes
             bimg = panel(x1 - x0 - .6, 2.2, ["#f6e3dc", "#e3eef3"][k % 2],
                          [("LIVE COMMERCE", SEG, .07, "#b5546b" if k % 2 == 0 else "#2b5f8a", .32), ("한국우수상품전용관", FB, .05, "#6b6455", .42)], ppm=200)
@@ -807,30 +1022,37 @@ class Store:
             if kind == "wall" and x1 <= .61:                                  # left wall bays
                 if in_ready:
                     img = ry_logo(y1 - y0, .42, "#ffffff", RY, "약사가 고른 건강기능식품 · 기능성 화장품")
-                    self.wall_run(x0, y0, x1, y1, (1, 0), ry_pool, "#fdf3ec", ("ryw", img), "#f5d6c4")
+                    self.wall_run(x0, y0, x1, y1, (1, 0), ry_pool, "#f7f5f1", ("ryw", img), "#e9e7e4", edge_metal=True)   # white shelving, satin-metal rails
                 elif in_beauty:
-                    img = panel(y1 - y0, .42, KB_DARK, [("HEY! BEAUTY", GZ, .58, KB_INK, .42), ("K-BEAUTY · SKIN CARE · MAKEUP", SEG, .17, KB_INK, .82)], ppm=300)
-                    self.wall_run(x0, y0, x1, y1, (1, 0), BEAUTY_SKUS, "#f2eefa", ("kbw", img), KB_DARK)
+                    img = panel(y1 - y0, .42, KB_DARK, [("K-Beauty", GZ, .58, KB_INK, .42), ("SKIN CARE · MAKEUP · 한국 화장품", FB, .17, KB_INK, .82)], ppm=300)
+                    self.wall_run(x0, y0, x1, y1, (1, 0), BEAUTY_SKUS, "#f2eefa", ("kbw", img), "#cbb8ef", corner_end=y1 > D - .7, edge_metal=True)
             elif kind == "wall" and y0 > D - .7 and x1 <= xr + .01:           # K-Beauty back wall
-                img = panel(x1 - x0, .42, KB_DARK, [("HEY! BEAUTY  ·  K-BEAUTY ZONE", GZ, .52, KB_INK, .48)], ppm=300)
-                self.wall_run(x0, y0, x1, y1, (0, -1), BEAUTY_SKUS, "#f2eefa", ("kbb", img), KB_DARK)
+                img = panel(x1 - x0, .42, KB_DARK, [("K-Beauty Zone", GZ, .52, KB_INK, .48)], ppm=300)
+                self.wall_run(x0, y0, x1, y1, (0, -1), BEAUTY_SKUS, "#f2eefa", ("kbb", img), "#cbb8ef", edge_metal=True)
             elif kind == "gondola":
                 pool = ry_pool if in_ready else BEAUTY_SKUS
-                self.gondola(x0, y0, x1, y1, pool, height=1.45 if (x1 - x0) > .7 else 1.3,
-                             color="#e9e7ee" if in_beauty else "#fbf5f0")
+                zone = "ready" if in_ready else "beauty"
+                self._theme = getattr(self, "_theme", {"ready": 0, "beauty": 0})
+                ends = []
+                for side in (-1, 1):
+                    k = self._theme[zone]; self._theme[zone] += 1
+                    ends.append((f"th{zone[0]}{k}", theme_sign(zone, k, x1 - x0 - .02, .28)))
+                self.gondola(x0, y0, x1, y1, pool, height=1.45,                  # one height for every gondola
+                             color="#e9e7ee" if in_beauty else "#fbf5f0", ends=ends,
+                             accent=RY if in_ready else "#8f74cf")
             elif kind == "cap":
                 facing = -1 if (in_ready) else 1
+                k = int(x0 * 3 + 5)
                 if in_ready:
-                    img = ry_logo(x1 - x0, .3, "#ffffff", RY)
-                    self.end_cap(x0, y0, x1, y1, 1, ry_pool, sign=(f"cap{x0:.1f}r", img), color=RY)
+                    img = theme_sign("ready", k, x1 - x0 - .02, .28)
+                    self.end_cap(x0, y0, x1, y1, 1, ry_pool, sign=(f"cap{x0:.1f}r", img), color=RY, body="#fbf5f0")
                 else:
-                    word = ["SKIN CARE", "BEST PICKS", "NEW IN", "SUN CARE", "CLEAN BEAUTY", "MAKEUP"][int(x0 * 3) % 6]
-                    img = panel(x1 - x0, .3, KB_DARK, [(word, GZ, .52, KB_INK, .42), ("HEY! BEAUTY", SEG, .2, KB_INK, .84)], ppm=300)
-                    self.end_cap(x0, y0, x1, y1, -1, BEAUTY_SKUS, sign=(f"cap{x0:.1f}b", img), color=KB_DARK)
+                    img = theme_sign("beauty", k, x1 - x0 - .02, .28)
+                    self.end_cap(x0, y0, x1, y1, -1, BEAUTY_SKUS, sign=(f"cap{x0:.1f}b", img), color="#8f74cf", body="#e9e7ee")
             elif kind == "counter" and y1 <= front + .01:                     # checkout
-                img = panel(x1 - x0, .6, "#fbf8f2", [("CHECKOUT", SEG, .36, "#9a6a24", .38), ("결제 · 포장", FB, .24, "#6b6455", .74)], ppm=300,
-                            stripe=("#c49a55", .06, "bottom"))
-                self.counter(x0, y0, x1, y1, 1, body="#efe6d6", top="#fdfcf9", front=("chk", img))     # light oak-cream counter
+                img = panel((x1 - x0) * .86, .61, "#efe6d6", [("CHECKOUT", SEG, .36, "#c8a050", .38), ("결제 · 포장", FB, .24, "#6b6455", .74)], ppm=300)
+                self.counter(x0, y0, x1, y1, 1, body="#efe6d6", top="#fdfcf9")                              # light oak-cream counter
+                self.sign_face("chk", img, (x0 + x1) / 2, y1, .18, (x1 - x0) * .86, .95 - .34, (0, 1), .006, finish="wall")   # painted on the body, gold-leaf CHECKOUT
                 m.box(self.col("#2b2b2d", 12), x0 + .4, y1 - .3, .95, x0 + .7, y1 - .1, 1.05)   # POS
                 m.box(self.col("#111111", 12), x0 + .45, y1 - .25, 1.05, x0 + .65, y1 - .23, 1.3)
                 self.row(x1 - .9, y1 + .0, x1 - .1, y1 + .0, .95, 0, health_mix, depth=.25, max_h=.14, rows=1, facings=(1, 2))
@@ -866,17 +1088,17 @@ class Store:
                     self.row(x0 + ins + .05, y0 + ins * .5, x1 - ins - .05, y0 + ins * .5, hh, math.pi, health_mix + ry_pool, depth=.18, max_h=.2, rows=1, facings=(1, 3))
         # zone hanging signs
         kb_w = min(2.8, xr - 1.2)
-        img = panel(kb_w, .5, KB_DARK, [("HEY! BEAUTY", GZ, .5, KB_INK, .4), ("K-BEAUTY ZONE · 한국 화장품", FB, .19, KB_INK, .8)], ppm=300)
-        self.hanging_sign("kbz", img, img, xr / 2, ys + .45, kb_w, .5, (0, -1), 2.35)
+        img = panel(kb_w, .5, KB_DARK, [("K-Beauty", GZ, .5, KB_INK, .4), ("BEAUTY ZONE · 한국 화장품", FB, .19, KB_INK, .8)], ppm=300)
+        self.hanging_sign("kbz", img, img, xr / 2, ys + .45, kb_w, .5, (0, -1), 2.35, finish="metal")
         img = ry_logo(kb_w, .5, RY, "#ffffff", "약사가 고른 건강기능식품 · 기능성 화장품")
-        self.hanging_sign("ryz", img, img, xr / 2, front + .55, kb_w, .5, (0, -1), 2.35)
+        self.hanging_sign("ryz", img, img, xr / 2, front + .55, kb_w, .5, (0, -1), 2.35, finish="metal")
 
         # ---- potted plants and small decor (ver01 dressing)
-        self.floor_plant(.45, .45, 1.7)
-        self.floor_plant(W - .45, .45, 1.5)
-        self.floor_plant(W - 1.1, front - .45, 1.8, "#d9c7a8")
+        self.floor_plant(.55, .55, 1.7, room=(0, 0, W, D))
+        self.floor_plant(W - .55, .55, 1.5, room=(0, 0, W, D))
+        self.floor_plant(W - 1.1, front - .55, 1.8, "#d9c7a8", room=(0, 0, W, front))
         for s in studios:
-            self.floor_plant(s[0] + .4, s[3] - .95, 1.5)
+            self.floor_plant(s[0] + .6, s[3] - 1.05, 1.5, room=(s[0] + .1, s[1] + .2, s[2] - .1, s[3] - .58))   # clear of the backdrop wall
             self.small_plant(s[0] + 2.55, s[1] + 1.5, .84)
         if self.checkout:
             c = self.checkout
@@ -910,40 +1132,54 @@ class Store:
         self.footprint(cx - r * .85, cy - r * .85, cx + r * .85, cy + r * .85)
         ready = style != "beauty"
         accent, light, pool = {"ready": (RY, "#eef4fb", ry_pool), "beauty": (KB_DARK, "#efe9fb", BEAUTY_SKUS),
-                               "health": ("#9a6a24", "#f6ecd8", health_mix)}[style]
+                               "health": ("#c8a25a", "#f7efdf", health_mix)}[style]          # champagne gold
         tiers = ((r, .32), (r * .72, .62), (r * .45, .92))
         for k, (rr, hh) in enumerate(tiers):
             m.cyl(self.col([light, "#ffffff", light][k], 24), cx, cy, 0 if k == 0 else tiers[k - 1][1], hh, rr, 32)
-            m.cyl(self.col(accent, 24), cx, cy, hh, hh + .03, rr + .02, 32)
+            m.cyl(self.col(accent, 7, "metal") if style == "health" else self.col(accent, 26), cx, cy, hh, hh + .03, rr + .02, 32)   # polished rims
             n = max(6, int(2 * math.pi * rr * .82 / .16))
             for j in range(n):
                 a = 2 * math.pi * j / n
                 px, py = cx + math.sin(a) * (rr - .1), cy + math.cos(a) * (rr - .1)
                 tx, ty = math.cos(a) * .08, -math.sin(a) * .08
                 self.row(px - tx, py - ty, px + tx, py + ty, hh + .03, a, pool if k != 1 or ready else BEAUTY_SKUS, depth=.1, max_h=.2, rows=1, facings=(1, 1))
-        for k in range(3):                                                       # pendant trio above the canopy
-            a = 2 * math.pi * k / 3
-            self.pendant(cx + math.cos(a) * r * .55, cy + math.sin(a) * r * .55, 2.62, .12)
         m.cyl(self.col("#d9dde0", 14), cx, cy, .92, 2.25, .03, 10)               # mast
-        m.cyl(self.col(accent, 24), cx, cy, 2.25, 2.4, r * .95, 40)              # canopy disc
+        m.cyl(self.col(accent, 7, "metal") if style == "health" else self.col(accent, 26), cx, cy, 2.25, 2.4, r * .95, 40)              # canopy disc
         m.cyl(self.col("#fff6e6", 8, e=2.6), cx, cy, 2.23, 2.25, r * .8, 40)      # lit underside
-        img = panel(1.2, .3, accent, [({"ready": "WELLNESS PICK", "beauty": "HEY! BEAUTY PICK", "health": "HEALTH PICK"}[style], SEG, .5, KB_INK if style == "beauty" else "#ffffff", .5)], ppm=300)
+        img = panel(1.2, .3, accent, [({"ready": "WELLNESS PICK", "beauty": "K-BEAUTY PICK", "health": "HEALTH PICK"}[style], SEG, .5, KB_INK if style == "beauty" else "#ffffff", .5)], ppm=300)
+        label = {"ready": "WELLNESS PICK", "beauty": "K-BEAUTY PICK", "health": "HEALTH PICK"}[style]
+        img = gold_sign(label, 1.2, .3, tone={"health": "gold", "ready": "blue", "beauty": "lavender"}[style],
+                        font_path=GZ if style == "beauty" else None)            # metallic plate: gold / blue / pearl lavender
+        plate = self.col(accent, 7, "metal") if style == "health" else self.col(accent, 26)
         for f in ((0, -1), (0, 1)):
-            self.sign_face(f"isl{cx:.1f}{cy:.1f}{f[1]}", img, cx, cy + f[1] * (r * .95 + .005), 2.25, 1.2, .3, f, .003)
+            yc = cy + f[1] * (r * .95 + .005)
+            m.box(plate, cx - .61, min(yc, yc - f[1] * .035), 2.245, cx + .61, max(yc, yc - f[1] * .035), 2.555)   # 35 mm plate: solid back, no see-through
+            self.sign_face(f"isl{cx:.1f}{cy:.1f}{f[1]}", img, cx, yc, 2.25, 1.2, .3, f, .003, finish="metal")
 
-    def wall_run(self, x0, y0, x1, y1, facing, pool, back, header, edge):
-        """Split a long wall into ~1.2 m bays sharing one header strip."""
+    def corner_pier(self, x0, y0, x1, y1, col):
+        """Inside corner where two shelf runs meet: a closed full-height pier instead of dead shelves facing
+        into the neighbouring run, with a slim vertical light line on each open face."""
+        self.footprint(x0, y0, x1, y1)
+        self.mesh.box(self.col(col), x0, y0, 0, x1, y1, 2.45)
+        self.mesh.box(self.col("#d9d4ca"), x0 + .01, y0 + .01, 0, x1 - .01, y1 - .01, .1)
+
+    def wall_run(self, x0, y0, x1, y1, facing, pool, back, header, edge, corner_end=False, edge_metal=False):
+        """Split a long wall into ~1.2 m bays sharing one header strip (corner_end: the far end meets another run)."""
         fx, fy = facing
+        hx0, hy0, hx1, hy1 = x0, y0, x1, y1
+        if corner_end:
+            if fx: self.corner_pier(x0, y1 - .6, x1, y1, back); y1 -= .6
+            else: self.corner_pier(x1 - .6, y0, x1, y1, back); x1 -= .6
         length = (y1 - y0) if fx else (x1 - x0)
         n = max(1, round(length / 1.2))
         for k in range(n):
             if fx:
                 a, b = y0 + length * k / n, y0 + length * (k + 1) / n
-                self.shelf_unit(x0, a, x1, b, facing, pool, back_col=back, edge_col=edge, bulkhead=False)
+                self.shelf_unit(x0, a, x1, b, facing, pool, back_col=back, edge_col=edge, bulkhead=False, edge_metal=edge_metal)
             else:
                 a, b = x0 + length * k / n, x0 + length * (k + 1) / n
-                self.shelf_unit(a, y0, b, y1, facing, pool, back_col=back, edge_col=edge, bulkhead=False)
-        self.bulkhead(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), facing, 2.45, header)
+                self.shelf_unit(a, y0, b, y1, facing, pool, back_col=back, edge_col=edge, bulkhead=False, edge_metal=edge_metal)
+        self.bulkhead(min(hx0, hx1), min(hy0, hy1), max(hx0, hx1), max(hy0, hy1), facing, 2.45, header)
 
     # ---- occupancy
     def make_grids(self):
@@ -1128,7 +1364,7 @@ class Store:
                     qy = py + (t * (y1 - y0) if side >= 2 else 0)
                     if not self.free(qx, qy, .3):
                         continue
-                    if any(s[0] - .2 < qx < s[2] + .2 and s[1] - .2 < qy < s[3] + .2 for s in self.L["studios"]):
+                    if any(s[0] - .75 < qx < s[2] + .75 and s[1] - .75 < qy < s[3] + .75 for s in self.L["studios"]):
                         continue                                      # shoppers stay out of the live studios
                     if self.L["studios"] and qy > self.L["sy"] - 1.6 and qx > self.L["xr"] - .2:
                         continue                                      # and keep the studio glass in view
@@ -1141,8 +1377,26 @@ class Store:
                         continue
                     cands.append((qx, qy, fa))
         rng.shuffle(cands)
+        # the seated figure (look 3): in K-Beauty, beside a gondola's long side, facing straight into its shelves
+        xr_, ys_ = self.L["xr"], self.L["ys"]
+        # seated figure (look 3): in K-Beauty, in front of the left wall bays with a clear arm's length to the
+        # shelves, facing them square on (not beside a gondola, where her hands crossed the shelf edge)
+        wall_spots = [c for c in cands if c[2] == 270 and c[0] < 1.3 and c[1] > ys_ + 1.2 and c[1] < self.D - 1.2]
+        wall_spots = wall_spots or [c for c in cands if c[2] == 270 and c[0] < 1.3 and c[1] > ys_]
+        if not wall_spots:                                # small store: pick a free spot in front of the K-Beauty wall directly
+            for yy in [ys_ + (self.D - ys_) * f for f in (.5, .4, .6, .3, .7)]:
+                if self.free(1.02, yy, .25):
+                    wall_spots = [(1.02, yy, 270)]; break
+        seat = None
+        if wall_spots:
+            sx, sy_, sf = min(wall_spots, key=lambda c: abs(c[1] - (ys_ + self.D) / 2))
+            seat = (sx + .2, sy_, 270)
+        ch = self.checkout
+        fixed = [(ch[0] + .55, ch[3] + .45)] + ([seat[:2]] if seat else [])             + [(s[0] + 2.0, s[1] + 2.15) for s in self.L["studios"]]       # checkout, seat and host poses are taken
         chosen = []
         for c in cands:
+            if any(math.hypot(c[0] - f[0], c[1] - f[1]) < 1.6 for f in fixed):
+                continue
             if all(math.hypot(c[0] - o[0], c[1] - o[1]) > 1.6 for o in chosen):
                 chosen.append(c)
         # live hosts: existing figures (2: tall woman in a pink top and satin skirt offering a product, 19: two vitamin jars)
@@ -1160,6 +1414,8 @@ class Store:
             if look in hosts:                                 # behind the host desk, facing the studio glass
                 s = hosts[look]
                 people.append({"x": round(s[0] + 2.0, 2), "y": round(s[1] + 2.15, 2), "facing": 180, "height": 1.74 if look == 2 else heights[look]}); continue
+            if look == 3 and seat:
+                people.append({"x": round(seat[0], 2), "y": round(seat[1], 2), "facing": seat[2], "height": heights[look]}); continue
             if look == 18:                                    # pale-pink-top figure is not used: park it far off-site
                 people.append({"x": -80.0, "y": -80.0, "facing": 0, "height": heights[look]}); continue
             try:
@@ -1174,7 +1430,7 @@ class Store:
         """ver01 floor: light oak herringbone across the store, large light porcelain tile carpets under
         the READY YOUNG / K-Beauty gondolas and the checkout band, baked contact shadows."""
         L, v, W, D = self.L, self.v, self.W, self.D
-        ppm = 110
+        ppm = min(240, TEX_MAX / max(W, D))
         w, h = round(W * ppm), round(D * ppm)
         X = lambda x: x * ppm
         Y = lambda y: (D - y) * ppm
@@ -1182,10 +1438,10 @@ class Store:
         # herringbone drawn axis-aligned on a larger canvas, then turned 45 degrees
         pw, pl = .09, .45
         side = int(math.hypot(w, h)) + 40
-        hb = Image.new("RGB", (side, side), "#b98d5c")
+        hb = Image.new("RGB", (side, side), "#7e5f39")
         hd = ImageDraw.Draw(hb)
         P = lambda m_: m_ * ppm
-        tones = ["#d3ad7c", "#cfa775", "#d8b385", "#c99f6c", "#d6b080", "#cca370"]
+        tones = ["#b38f5d", "#ac8857", "#b99562", "#a68152", "#b08c5a", "#a98655"]       # warm smoked oak, a little brighter and richer
         span = int(side / P(pw)) + 4
         for k in range(-span // 5 - 4, span // 5 + 4):
             tx, ty = -k * pl, k * pl
@@ -1193,14 +1449,27 @@ class Store:
                 for rx, ry, rw, rh in ((tx + i * pw, ty + i * pw, pw, pl), (tx + i * pw + pw, ty + i * pw, pl, pw)):
                     x0_, y0_ = P(rx) + side / 2, P(ry) + side / 2
                     if -40 < x0_ < side + 40 and -40 < y0_ < side + 40:
-                        hd.rectangle((x0_ + .6, y0_ + .6, x0_ + P(rw) - .6, y0_ + P(rh) - .6), fill=rng.choice(tones))
+                        tone = rng.choice(tones)
+                        x1_, y1_ = x0_ + P(rw), y0_ + P(rh)
+                        hd.rectangle((x0_ + 1, y0_ + 1, x1_ - 1, y1_ - 1), fill=tone)
+                        rgb = tuple(int(tone[k:k + 2], 16) for k in (1, 3, 5))
+                        dk = tuple(max(0, c - 16) for c in rgb); lt = tuple(min(255, c + 9) for c in rgb)
+                        long_x = rw > rh                                          # grain runs along the plank
+                        for _ in range(4):
+                            if long_x:
+                                gy = rng.uniform(y0_ + 2, y1_ - 2)
+                                hd.line((x0_ + 2, gy, x1_ - 2, gy + rng.uniform(-1.5, 1.5)), fill=dk if rng.random() < .6 else lt)
+                            else:
+                                gx = rng.uniform(x0_ + 2, x1_ - 2)
+                                hd.line((gx, y0_ + 2, gx + rng.uniform(-1.5, 1.5), y1_ - 2), fill=dk if rng.random() < .6 else lt)
+                        hd.line((x0_ + 1, y0_ + 1, x1_ - 1, y0_ + 1), fill=lt)               # micro bevel highlight
         hb = hb.rotate(45, resample=Image.BICUBIC)
         img = hb.crop(((side - w) // 2, (side - h) // 2, (side - w) // 2 + w, (side - h) // 2 + h))
         d = ImageDraw.Draw(img)
         z = L["zones"]
-        def tiles(rect, base="#e7e5e1", grout="#cdc9c2", tw=.6, th=1.2):
+        def tiles(rect, base="#d9c9ae", grout="#bba98a", tw=.6, th=1.2):           # warm champagne stone (calm, slightly golden)
             x0, y0, x1, y1 = rect
-            d.rectangle((X(x0) - 3, Y(y1) - 3, X(x1) + 3, Y(y0) + 3), fill="#c6a46c")          # brass edge
+            d.rectangle((X(x0) - 6, Y(y1) - 6, X(x1) + 6, Y(y0) + 6), fill="#c6a46c")          # brass edge
             d.rectangle((X(x0), Y(y1), X(x1), Y(y0)), fill=grout)
             yy, row = y0, 0
             while yy < y1:
@@ -1208,17 +1477,27 @@ class Store:
                 while xx < x1:
                     sh = rng.randint(-4, 4)
                     c = tuple(max(0, min(255, int(base[i:i + 2], 16) + sh)) for i in (1, 3, 5))
-                    bx = (max(X(x0), X(xx) + 1), Y(min(y1, yy + th)) + 1, min(X(x1), X(xx + tw) - 1), Y(yy) - 1)
+                    bx = (max(X(x0), X(xx) + 2), Y(min(y1, yy + th)) + 2, min(X(x1), X(xx + tw) - 2), Y(yy) - 2)
                     if bx[2] > bx[0] and bx[3] > bx[1]:
                         d.rectangle(bx, fill=c)
+                        for _ in range(5):                                              # stone speckle and soft veins
+                            vx = rng.uniform(bx[0], bx[2]); vy = rng.uniform(bx[1], bx[3])
+                            pts = [(vx, vy)]
+                            for _s in range(4):
+                                vx += rng.uniform(10, 40); vy += rng.uniform(-14, 22)
+                                pts.append((min(bx[2], vx), max(bx[1], min(bx[3], vy))))
+                            d.line(pts, fill=tuple(max(0, q - rng.randint(8, 16)) for q in c), width=1)
+                        for _ in range(int((bx[2] - bx[0]) * (bx[3] - bx[1]) / 900)):
+                            sx, sy_ = rng.uniform(bx[0], bx[2]), rng.uniform(bx[1], bx[3])
+                            d.point((sx, sy_), fill=tuple(max(0, min(255, q + rng.randint(-18, 10))) for q in c))
                     xx += tw
                 yy += th; row += 1
         xr, ys = L["xr"], L["ys"]
         tiles((.9, v["front"] + .5, xr - .45, ys - .45))                     # READY YOUNG carpet
-        tiles((.9, ys + .45, xr - .45, D - 1.0), "#ebe6e4")                   # K-Beauty carpet
-        tiles((.4, .35, W - .4, v["front"] - .3), "#e3e0da")                  # entrance / checkout band
+        tiles((.9, ys + .45, xr - .45, D - 1.0), "#dacbb6")                   # K-Beauty carpet (warm greige)
+        tiles((.4, .35, W - .4, v["front"] - .3), "#d6c5a8")                  # entrance / checkout band
         for s in L["studios"]:
-            d.rectangle((X(s[0]), Y(s[3]), X(s[2]), Y(s[1])), fill="#e9e3d8")
+            d.rectangle((X(s[0]), Y(s[3]), X(s[2]), Y(s[1])), fill="#dfd0b8")
         # contact shadows under fixtures
         sh = Image.new("L", (w, h), 0)
         sd = ImageDraw.Draw(sh)
@@ -1234,7 +1513,7 @@ class Store:
         """Charcoal open ceiling (rows run from y=0 at the top, the shader samples without a flip) with a
         wood ceiling and glowing coves over the brand street."""
         L, W, D = self.L, self.W, self.D
-        ppm = 60
+        ppm = min(160, TEX_MAX / max(W, D))
         w, h = round(W * ppm), round(D * ppm)
         rng = random.Random(5)
         img = Image.new("RGB", (w, h), "#2f2e2c")
@@ -1242,34 +1521,38 @@ class Store:
         for _ in range(int(W * D * 18)):                                       # sprayed slab texture
             x, y = rng.uniform(0, w), rng.uniform(0, h)
             c = rng.choice(["#353331", "#2a2927", "#33312f"])
-            d.ellipse((x - 2, y - 2, x + 2, y + 2), fill=c)
+            d.ellipse((x - 4, y - 4, x + 4, y + 4), fill=c)
         x = .3
         while x < W:                                                           # service ducts / joists
-            d.line((x * ppm, 0, x * ppm, h), fill="#262523", width=3); x += 1.2
+            d.line((x * ppm, 0, x * ppm, h), fill="#262523", width=7); x += 1.2
         xr, front, top = L["xr"], self.v["front"], self.street_top
         x0, y0, x1, y1 = xr, front, W, top
-        d.rectangle((x0 * ppm, y0 * ppm, x1 * ppm, y1 * ppm), fill="#c4955f")
+        d.rectangle((x0 * ppm, y0 * ppm, x1 * ppm, y1 * ppm), fill="#c6a16d")       # natural oak, a little brighter and richer
         xx = x0
         while xx < x1:                                                         # wood planks along the street
             yy = y0 - rng.uniform(0, 1.5)
             while yy < y1:
                 ln = rng.uniform(1.2, 2.4)
-                c = rng.choice(["#c99b65", "#bf8f5a", "#cfa26d", "#c69660"])
+                c = rng.choice(["#caa670", "#c39f69", "#d0ac76", "#c6a16d", "#be9b64"])
                 rb = (xx * ppm + 1, max(y0, yy) * ppm + 1, min(x1, xx + .15) * ppm - 1, min(y1, yy + ln) * ppm - 1)
                 if rb[2] > rb[0] and rb[3] > rb[1]:
                     d.rectangle(rb, fill=c)
+                    rgb = tuple(int(c[k:k + 2], 16) for k in (1, 3, 5))
+                    for _ in range(5):                                          # oak grain along the board
+                        gx = rng.uniform(rb[0] + 2, rb[2] - 2)
+                        d.line((gx, rb[1] + 2, gx + rng.uniform(-3, 3), rb[3] - 2),
+                               fill=tuple(max(0, q - rng.randint(8, 18)) for q in rgb), width=1)
                 yy += ln
             xx += .15
-        d.rectangle((x0 * ppm, y0 * ppm, x1 * ppm, y1 * ppm), outline="#e7c27a", width=3)
+        d.rectangle((x0 * ppm, y0 * ppm, x1 * ppm, y1 * ppm), outline="#ead2a6", width=6)
         glow = Image.new("L", (w, h), 0)
         gd = ImageDraw.Draw(glow)
         for bx0, by0, bx1, by1 in L["boxes"]:                                  # light coves over the counters
-            r = (bx0 - .35, by0 - .45, bx1 + .35, by1 + .45)
-            d.rectangle((r[0] * ppm - 4, r[1] * ppm - 4, r[2] * ppm + 4, r[3] * ppm + 4), fill="#e8c48a")
-            d.rectangle((r[0] * ppm, r[1] * ppm, r[2] * ppm, r[3] * ppm), fill="#fffaf0")
-            gd.rectangle((r[0] * ppm - 6, r[1] * ppm - 6, r[2] * ppm + 6, r[3] * ppm + 6), fill=110)
-        glow = glow.filter(ImageFilter.GaussianBlur(ppm * .25))
-        img = Image.composite(Image.new("RGB", (w, h), "#ffe9c4"), img, glow.point(lambda p: int(p * .6)))
+            r = (bx0 - .315, by0 - .415, bx1 + .315, by1 + .415)               # exactly under the slim frame: no wider bright band
+            d.rectangle((r[0] * ppm, r[1] * ppm, r[2] * ppm, r[3] * ppm), fill="#f3e5cf")
+            gd.rectangle((r[0] * ppm, r[1] * ppm, r[2] * ppm, r[3] * ppm), fill=255)
+        glow = glow.filter(ImageFilter.GaussianBlur(ppm * .14))
+        img = Image.composite(Image.new("RGB", (w, h), "#f3e5cf"), img, glow.point(lambda p: int(p * .28)))     # faint outer glow onto the wood
         return img
 
 
@@ -1330,9 +1613,13 @@ def build(size, version):
     geo = base64.b64encode(gzip.compress(buf, 9)).decode()
     graphics = st.atlas.img
     gpath = save_webp(graphics, f"graphics-{size}", 88)
-    mpath = save_webp(graphics.resize((2048, 2048), Image.LANCZOS), f"mobile-graphics-{size}", 86)
-    fpath = save_webp(st.floor_texture(), f"floor-{size}", 84)
-    cpath = save_webp(st.ceiling_texture(), f"ceiling-{size}", 84)
+    mpath = save_webp(graphics.resize((4096, 4096), Image.LANCZOS), f"mobile-graphics-{size}", 86)
+    floor, ceiling = st.floor_texture(), st.ceiling_texture()
+    fpath = save_webp(floor, f"floor-{size}", 88)
+    cpath = save_webp(ceiling, f"ceiling-{size}", 86)
+    half = lambda im: im.resize((max(1, im.width * 4096 // max(im.size)), max(1, im.height * 4096 // max(im.size))), Image.LANCZOS) if max(im.size) > 4096 else im
+    mfpath = save_webp(half(floor), f"mobile-floor-{size}", 86)
+    mcpath = save_webp(half(ceiling), f"mobile-ceiling-{size}", 84)
     v = f"?v={version}"
     images = [gpath + v, fpath + v, cpath + v, tiny("#bdb6aa"), "assets/reflection-300.webp", "assets/packages.webp" + v,
               tiny("#808080"), tiny("#bdb6aa"), tiny("#bdb6aa"), tiny("#808080"), tiny("#ffffff", 1)]
@@ -1352,7 +1639,7 @@ def build(size, version):
         "extent": extent, "origin": origin,
         "catalog": {"skus": BASE_SKUS + [NEW_SKUS[k] for k in NEW_ORDER], "profiles": BASE_CATALOG["profiles"]},
         "products": st.products, "ceilingLights": st.lights,
-        "mobileImages": {"0": mpath + v, "5": "assets/mobile-packages.webp" + v},
+        "mobileImages": {"0": mpath + v, "1": mfpath + v, "2": mcpath + v, "5": "assets/mobile-packages.webp" + v},
     }
     out = os.path.join(ROOT, "assets", f"store-{size}.js")
     with open(out, "w", encoding="utf8") as f:

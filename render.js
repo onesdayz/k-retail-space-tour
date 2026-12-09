@@ -71,23 +71,41 @@ float noise2(vec2 p){
 // glossy highlight, over a soft ambient fill.
 const ceilingIllumination = `
 uniform sampler2D lightField,displayField;
+// Lighting response copied from ver01 (its baked light field replaced by the procedural lamp grid):
+// warm pendant colour, ver01's diffuse/specular weights, then ver01's display bounce that lifts the midtones.
 vec3 ceilingLight(vec3 c,vec3 p,vec3 N,vec3 V,float gloss){
   vec2 count=max(vec2(1.),floor(room/2.4+.5)),pitch=room/count;
   vec2 cell=floor(clamp(p.xy,vec2(0.),room-.001)/pitch);
-  float diffuse=0.,spec=0.;
+  float sum=0.;vec3 moment=vec3(0.);
   for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
     vec2 k=cell+vec2(float(i),float(j));
     if(any(lessThan(k,vec2(0.)))||any(greaterThanEqual(k,count)))continue;
     vec3 d=vec3((k+.5)*pitch,3.09)-p;
     float r2=dot(d,d);vec3 L=d*inversesqrt(r2);
-    float beam=smoothstep(.22,.8,L.z)/(r2+.45);
-    diffuse+=beam*max(dot(N,L),0.);
-    spec+=beam*pow(max(dot(N,normalize(L+V)),0.),mix(18.,90.,gloss));
+    float w=(.45*smoothstep(.22,.8,L.z)+1.9*smoothstep(.84,.985,L.z))/(r2+1.);   // softer near-lamp falloff
+    sum+=w;moment+=L*w;
   }
-  float fill=.55+.06*N.z+.04*clamp(p.z,0.,2.);
-  return c*(fill+1.45*diffuse)*vec3(1.02,1.,.97)+vec3(1.,.95,.86)*spec*gloss*.55;
+  moment=sum>0.?normalize(moment):vec3(0.,0.,1.);
+  float light=1.-exp(-sum*.75);                 // smooth compression: no clipped hot zones
+  float energy=1.75*light;                        // even falloff top to bottom (was 3*light^2)
+  vec3 color=mix(vec3(.95,.985,1.),vec3(1.,.81,.57),.34);   // clean 3500-4000K retail white
+  float diffuse=energy*(.42+.58*max(dot(N,moment),0.));    // wrapped: sides facing away from a lamp no longer drop to grey
+  float spec=pow(max(dot(N,normalize(moment+V+.0001)),0.),mix(22.,72.,gloss));
+  // ver01 albedos came from baked lightmaps (mid-tones); scale ours to the same exposure.
+  c*=.84;
+  return c*(.86+color*.46*diffuse)+color*(.041*diffuse+gloss*.21*spec*energy);
 }
-vec3 displayLight(vec3 c,vec3 p,vec3 N,vec3 V,float gloss){return c;}`;
+vec3 displayLight(vec3 c,vec3 p,vec3 N,vec3 V,float gloss){
+  vec2 xy=clamp(p.xy/room,0.,1.);
+  vec3 L=normalize(vec3(-.25,.18,.95));
+  vec3 tint=mix(vec3(.98,.99,1.),vec3(1.,.936,.836),smoothstep(.46,.77,xy.x));
+  float illuminance=.38+.2*clamp(p.z/3.1,0.,1.);
+  float diffuse=.4+.6*max(dot(N,L),0.);
+  float specular=pow(max(dot(N,normalize(V+L+.0001)),0.),32.)*gloss;
+  vec3 headroom=max(vec3(0.),1.-clamp(c,0.,1.));
+  vec3 fill=(.057+.026*max(N.z,0.))*vec3(1.,.979,.942);
+  return c+headroom*((.09+c)*fill+tint*illuminance*((.105+.78*c)*diffuse+.085*specular));
+}`;
 function cameraUniforms(gl,u,camera,room,w,h){
   const rad=Math.PI/180,a=camera.yaw*rad,b=camera.pitch*rad;
   const c=Math.cos(a),s=Math.sin(a),cp=Math.cos(b),sp=Math.sin(b);
@@ -104,7 +122,7 @@ class CeilingGlow {
       layout(location=0) in vec4 emitter;
       uniform sampler2D lampVisibility;
       uniform ivec2 tileLayout;uniform vec2 room;
-      uniform highp int lensPass;
+      uniform highp int lensPass;uniform vec3 ghost;   // ghost: position along the axis, size, gain
       out vec2 uv;out vec3 tint;out float strength,defocus,globe;
       ${projection}
       void main(){
@@ -127,19 +145,21 @@ class CeilingGlow {
         defocus=smoothstep(3.6,12.,center.w);
         tint=mix(emitter.w<.04?vec3(1.,.87,.69):vec3(.88,.95,1.),vec3(1.,.83,.60),globe);
         if(lensPass==0){
-          float radius=emitter.w*mix(6.5,3.35,globe)+center.w*.012*defocus;
+          float radius=emitter.w*mix(8.5,4.2,globe)+center.w*.012*defocus;
           gl_Position=center+vec4(uv*focal*radius,0.,0.);
         }else{
           // A faint internal reflection falls across the optical axis from the source.
-          strength*=smoothstep(.72,.99,angle)*(1.-smoothstep(.76,1.,edge))*mix(.33,1.,globe);
-          float radius=.016+.026*globe+.010*defocus;
-          gl_Position=vec4(-.34*ndc+uv*focal*radius,0.,1.);
+          // only a few lamps flare: roughly one in five, and only when looked at almost straight on
+          if(fract(sin(float(gl_InstanceID)*12.9898)*43758.5453)>.2){gl_Position=vec4(2.,2.,2.,1.);return;}
+          strength*=smoothstep(.86,.995,angle)*(1.-smoothstep(.7,.95,edge))*ghost.z;
+          float radius=(.016+.026*globe+.010*defocus)*ghost.y;
+          gl_Position=vec4(ghost.x*ndc+uv*focal*radius,0.,1.);
         }
       }`;
     const fragment=`#version 300 es
       precision highp float;
       in vec2 uv;in vec3 tint;in float strength,defocus,globe;
-      uniform highp int lensPass;out vec4 pixel;
+      uniform highp int lensPass;uniform vec3 ghostTint;out vec4 pixel;
       float aperture(vec2 p){
         vec2 q=abs(p);
         return mix(length(p),max(q.y,.866025*q.x+.5*q.y),.62);
@@ -154,19 +174,19 @@ class CeilingGlow {
         if(lensPass!=0){
           float disc=1.-smoothstep(.67,.95,a);
           float rim=exp(-38.*abs(a-.75));
-          pixel=vec4(mix(tint,vec3(.78,.89,.92),.40),strength*(.052*disc+.042*rim));
+          pixel=vec4(mix(tint,ghostTint,.55),strength*(.11*disc+.08*rim));
           return;
         }
-        float halo=.40*exp(-6.4*r*r);
+        float halo=.28*exp(-6.4*r*r)+.19*exp(-2.2*r*r);                   // warm core plus a wider soft bloom
         float flare=(ray(vec2(.99255,.12187))+.52*ray(vec2(.39073,.92050))
-                    +.44*ray(vec2(-.60182,.79864)))*mix(.31,.14,globe);
+                    +.44*ray(vec2(-.60182,.79864)))*mix(.4,.2,globe);   // starburst streaks
         float blade=.28+.22*defocus;
         float bokeh=defocus*(.19*(1.-smoothstep(blade-.13,blade+.05,a))+
                              .095*exp(-25.*abs(a-blade)));
         pixel=vec4(tint,strength*(halo+flare+bokeh)*(1.-smoothstep(.76,1.,r)));
       }`;
     this.program=createProgram(gl,vertex,fragment);
-    this.u=uniforms(gl,this.program,'eye right up forward focal room lampVisibility tileLayout lensPass');
+    this.u=uniforms(gl,this.program,'eye right up forward focal room lampVisibility tileLayout lensPass ghost ghostTint');
     gl.useProgram(this.program);gl.uniform1i(this.u.lampVisibility,10);
   }
   prepare(lights){
@@ -186,8 +206,193 @@ class CeilingGlow {
     gl.uniform1i(this.u.lensPass,0);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,glow.count);
     gl.disable(gl.DEPTH_TEST);gl.uniform1i(this.u.lensPass,1);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,glow.count);
+    // lens flare: a chain of soft aperture ghosts along the line through the image centre
+    for(const [pos,size,gain,r,g,b] of [[-.4,1.8,1,1,.86,.68],[-.95,3.2,.55,.7,.86,1],[.35,1.1,.6,.9,.78,1]]){
+      gl.uniform3f(this.u.ghost,pos,size,gain);gl.uniform3f(this.u.ghostTint,r,g,b);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,glow.count);
+    }
     gl.enable(gl.DEPTH_TEST);
+  }
+}
+// Post-processing (after Filament / pmndrs practice): the scene renders into a 4x MSAA target, is
+// resolved to colour + depth textures, then (1) scalable ambient occlusion from the depth buffer at
+// half resolution, (2) a depth-aware blur of that AO, (3) a composite with soft bloom from the colour
+// mip chain, gentle filmic shoulder and a light vignette.
+class PostFX {
+  constructor(gl){
+    this.gl=gl;this.w=0;this.h=0;this.useAO=false;
+    this.samples=Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||0);
+    this.vao=gl.createVertexArray();
+    const vs=`#version 300 es
+      out vec2 uv;
+      void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);uv=p*.5+.5;gl_Position=vec4(p,0.,1.);}`;
+    const depthFns=`
+      uniform sampler2D depthTex;uniform vec2 focal;
+      float viewZ(vec2 q){float d=texture(depthTex,q).r*2.-1.;return .056/max(1e-4,1.001-d);}
+      vec3 viewPos(vec2 q){float z=viewZ(q);vec2 n=q*2.-1.;return vec3(n.x*z/focal.x,n.y*z/focal.y,z);}`;
+    this.ao=createProgram(gl,vs,`#version 300 es
+      precision highp float;in vec2 uv;out vec4 o;
+      ${depthFns}
+      uniform vec2 texel;uniform float radius;uniform int count;
+      float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+      void main(){
+        vec3 P=viewPos(uv);
+        if(P.z>40.){o=vec4(1.);return;}
+        // Normal from the neighbour with the smaller depth step (no halos at silhouettes).
+        vec3 l=viewPos(uv-vec2(texel.x,0.)),r=viewPos(uv+vec2(texel.x,0.));
+        vec3 d=viewPos(uv-vec2(0.,texel.y)),u=viewPos(uv+vec2(0.,texel.y));
+        vec3 dx=abs(r.z-P.z)<abs(P.z-l.z)?r-P:P-l,dy=abs(u.z-P.z)<abs(P.z-d.z)?u-P:P-d;
+        vec3 N=normalize(cross(dx,dy));if(N.z>0.)N=-N;
+        float a0=hash(gl_FragCoord.xy)*6.2831853,occ=0.;
+        float R=radius*clamp(P.z*.18+.55,.6,1.6);
+        for(int i=0;i<16;i++){
+          if(i>=count)break;
+          float fi=float(i)+.5,ang=a0+fi*2.39996,rr=sqrt(fi/float(count));
+          vec3 t=normalize(abs(N.y)<.95?cross(N,vec3(0,1,0)):cross(N,vec3(1,0,0))),b=cross(N,t);
+          vec3 dir=normalize(t*cos(ang)*rr+b*sin(ang)*rr+N*(.25+.75*sqrt(max(0.,1.-rr*rr))));
+          vec3 S=P+dir*R*(.25+.75*fract(fi*.618+a0));
+          vec2 q=vec2(S.x*focal.x/S.z,S.y*focal.y/S.z)*.5+.5;
+          if(any(lessThan(q,vec2(0.)))||any(greaterThan(q,vec2(1.))))continue;
+          float sz=viewZ(q);
+          float range=smoothstep(0.,1.,R/max(1e-3,abs(P.z-sz)));
+          occ+=step(sz,S.z-.02)*range;
+        }
+        o=vec4(vec3(1.-occ/float(count)),1.);
+      }`);
+    this.blur=createProgram(gl,vs,`#version 300 es
+      precision highp float;in vec2 uv;out vec4 o;
+      ${depthFns}
+      uniform sampler2D aoTex;uniform vec2 texel;
+      void main(){
+        float z=viewZ(uv),sum=0.,wsum=0.;
+        for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
+          vec2 q=uv+vec2(x,y)*texel;
+          float w=exp(-abs(viewZ(q)-z)*6./max(.4,z*.15));
+          sum+=texture(aoTex,q).r*w;wsum+=w;
+        }
+        o=vec4(vec3(sum/wsum),1.);
+      }`);
+    this.comp=createProgram(gl,vs,`#version 300 es
+      precision highp float;in vec2 uv;out vec4 o;
+      uniform sampler2D colorTex,aoTex;uniform float aoStrength,bloomStrength,flareStrength;
+      void main(){
+        vec3 c=texture(colorTex,uv).rgb;
+        float ao=texture(aoTex,uv).r;
+        c*=mix(1.,ao,aoStrength);
+        // gentle clarity: unsharp mask against the half-res mip, so prints and edges read crisply
+        vec3 soft=textureLod(colorTex,uv,1.).rgb;c=max(c+(c-soft)*.28,0.);
+        // Soft bloom: bright parts of the colour mip chain, warm tinted.
+        vec3 bl=vec3(0.);
+        for(int i=2;i<=6;i++){vec3 m=textureLod(colorTex,uv,float(i)).rgb;float l=dot(m,vec3(.2126,.7152,.0722));bl+=m*(smoothstep(.95,1.,l)*.2*(.6+.2*float(i)));}   // only true emitters glow
+        c+=bl*bloomStrength;
+        // Pseudo lens flare (Chapman): ghosts of the lamps mirrored through the image centre plus a soft halo
+        // ring, sampled from a blurred mip so they stay soft; tinted for a light chromatic touch.
+        vec2 tc=vec2(1.)-uv,gv=(vec2(.5)-tc)*.34;vec3 fl=vec3(0.);
+        for(int i=1;i<=5;i++){
+          vec2 q=tc+gv*float(i);
+          if(any(lessThan(q,vec2(0.)))||any(greaterThan(q,vec2(1.))))continue;
+          float wgt=pow(max(0.,1.-length(vec2(.5)-q)/.7071),9.);
+          vec3 tint=i==1?vec3(1.,.82,.6):i==2?vec3(.62,.86,1.):i==3?vec3(.9,.7,1.):i==4?vec3(.7,1.,.85):vec3(1.,.9,.75);
+          fl+=max(textureLod(colorTex,q,4.).rgb-.96,0.)*wgt*tint;
+        }
+        vec2 hq=tc+normalize(gv+1e-5)*.42;
+        if(all(greaterThanEqual(hq,vec2(0.)))&&all(lessThanEqual(hq,vec2(1.)))){
+          float hw=pow(max(0.,1.-length(vec2(.5)-hq)/.7071),5.);
+          fl+=max(textureLod(colorTex,hq,5.).rgb-.96,0.)*hw*vec3(.85,.93,1.)*.5;
+        }
+        c+=min(fl*flareStrength,vec3(.12));   // capped: a soft accent, never a wash
+        // Gentle filmic shoulder (keeps whites from clipping hard) and a light vignette.
+        c=c/(1.+max(c-.85,0.)*.6);
+        c=mix(c,c*c*(3.-2.*c),.12);
+        // store lighting at 75% (in linear light) and a slightly lower colour temperature
+        c=pow(pow(max(c,0.),vec3(2.2))*.86*vec3(1.,.96,.885),vec3(1./2.2));           // slight contrast S-curve, no vignette
+        o=vec4(c,1.);
+      }`);
+    this.uAO=uniforms(gl,this.ao,'depthTex focal texel radius count');
+    this.uBlur=uniforms(gl,this.blur,'depthTex focal aoTex texel');
+    this.uComp=uniforms(gl,this.comp,'colorTex aoTex aoStrength bloomStrength flareStrength');
+    this.msFBO=gl.createFramebuffer();this.resFBO=gl.createFramebuffer();
+    this.aoFBO=gl.createFramebuffer();this.blurFBO=gl.createFramebuffer();
+  }
+  tex(internal,format,type,w,h,filter,mips){
+    const gl=this.gl,t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texImage2D(gl.TEXTURE_2D,0,internal,w,h,0,format,type,null);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,mips?gl.LINEAR_MIPMAP_LINEAR:filter);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,filter);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    return t;
+  }
+  resize(w,h){
+    if(w===this.w&&h===this.h)return;
+    const gl=this.gl;this.w=w;this.h=h;
+    for(const k of ['msColor','msDepth'])if(this[k])gl.deleteRenderbuffer(this[k]);
+    for(const k of ['color','depth','aoA','aoB'])if(this[k])gl.deleteTexture(this[k]);
+    this.msColor=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,this.msColor);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,this.samples,gl.RGBA8,w,h);
+    this.msDepth=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,this.msDepth);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,this.samples,gl.DEPTH_COMPONENT24,w,h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.msFBO);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,this.msColor);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,this.msDepth);
+    this.color=this.tex(gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,w,h,gl.LINEAR,true);
+    this.depth=this.tex(gl.DEPTH_COMPONENT24,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT,w,h,gl.NEAREST,false);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.resFBO);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.color,0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,this.depth,0);
+    this.hw=Math.max(1,w>>1);this.hh=Math.max(1,h>>1);
+    this.aoA=this.tex(gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,this.hw,this.hh,gl.LINEAR,false);
+    this.aoB=this.tex(gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,this.hw,this.hh,gl.LINEAR,false);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.aoFBO);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.aoA,0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.blurFBO);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,this.aoB,0);
+    this.ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.msFBO);
+    this.ok=this.ok&&gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  }
+  begin(w,h){
+    this.resize(w,h);
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER,this.ok?this.msFBO:null);
+    return this.ok;
+  }
+  // Resolve the MSAA colour so the glass pass can sample what is behind it.
+  resolveColorTo(target,w,h){
+    const gl=this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.msFBO);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,this.resFBO);
+    gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.resFBO);
+    gl.bindTexture(gl.TEXTURE_2D,target);gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.msFBO);
+  }
+  finish(cam,s,w,h,light){
+    const gl=this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,this.msFBO);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,this.resFBO);
+    gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.DEPTH_BUFFER_BIT,gl.NEAREST);
+    gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.depthMask(false);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE12);gl.bindTexture(gl.TEXTURE_2D,this.depth);
+    gl.activeTexture(gl.TEXTURE13);gl.bindTexture(gl.TEXTURE_2D,this.color);gl.generateMipmap(gl.TEXTURE_2D);
+    // AO at half resolution (off: screen-space AO shifted dark patches as the camera moved)
+    if(this.useAO){
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.aoFBO);gl.viewport(0,0,this.hw,this.hh);
+    gl.useProgram(this.ao);cameraUniforms(gl,this.uAO,cam,s,w,h);
+    gl.uniform1i(this.uAO.depthTex,12);gl.uniform2f(this.uAO.texel,1/w,1/h);
+    gl.uniform1f(this.uAO.radius,.22);gl.uniform1i(this.uAO.count,light?8:14);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,this.blurFBO);
+    gl.useProgram(this.blur);cameraUniforms(gl,this.uBlur,cam,s,w,h);
+    gl.activeTexture(gl.TEXTURE14);gl.bindTexture(gl.TEXTURE_2D,this.aoA);
+    gl.uniform1i(this.uBlur.depthTex,12);gl.uniform1i(this.uBlur.aoTex,14);gl.uniform2f(this.uBlur.texel,1/this.hw,1/this.hh);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    }
+    // composite to the canvas
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);
+    gl.useProgram(this.comp);
+    gl.activeTexture(gl.TEXTURE14);gl.bindTexture(gl.TEXTURE_2D,this.aoB);
+    gl.uniform1i(this.uComp.colorTex,13);gl.uniform1i(this.uComp.aoTex,14);
+    gl.uniform1f(this.uComp.aoStrength,this.useAO?.32:0.);gl.uniform1f(this.uComp.bloomStrength,.3);gl.uniform1f(this.uComp.flareStrength,0.);   // flare comes from the per-lamp lens pass instead
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
   }
 }
 // Partition large material batches into consecutive triangle ranges. A range outside
@@ -247,15 +452,26 @@ class StoreRenderer {
     void main(){
       if(dot(wp,clip.xyz)>clip.w)discard;
       vec3 N=normalize(n),V=normalize(eye-wp);float alpha=1.;
-      vec3 c=base*(.77+.13*N.z+.045*N.y-.03*N.x)*(.64+.39*sqrt(ao))*vec3(1.04,1.01,.97);
+      vec3 c=base*(.83+.07*N.z+.012*N.y-.008*N.x)*(.84+.18*sqrt(ao))*vec3(1.03,1.01,.98);   // even: faces no longer darken by compass direction
       vec2 plan=wp.xy/room;
       if(mode==1 || mode==23 || mode==34){
         vec2 printUV=rect.xy+vec2(st.x,1.-st.y)*rect.zw;
         vec3 ink=mode==34?texture(consultation,printUV).rgb:
                  mode==23?texture(atelier,printUV).rgb:texture(atlas,printUV).rgb;
         c=ink*(.90+.105*ao)*vec3(1.014,1.004,.985);
+        if(finish==7){   // lettering painted on a wall: shaded exactly as the wall; gold ink becomes polished gold leaf
+          c=ink*(.83+.07*N.z+.012*N.y-.008*N.x)*(.84+.18*sqrt(ao))*vec3(1.03,1.01,.98);
+          float goldInk=smoothstep(.16,.3,ink.r-ink.b)*smoothstep(.25,.45,ink.r);
+          vec3 leaf=mix(ink*.7,reflected(wp,N,.18)*vec3(1.,.86,.58),.55+.3*fresnel(V,N,.1))+.4*glassSpec(wp,N,V)*vec3(1.,.9,.7);
+          c=mix(c,leaf,goldInk);
+        }
         c=mix(c,reflected(wp,N,.36),.025*fresnel(V,N,.28));
-        if(finish==6)c=c*.97+.19*glassSpec(wp,N,V);
+        if(finish==6){c=mix(c,reflected(wp,N,.12),.08+.22*fresnel(V,N,.04));c=c*.97+.24*glassSpec(wp,N,V);}
+        else if(finish==2){   // metal sign plate (as the gold rims): the print tints the reflection, brushed-free
+          vec3 env=reflected(wp,N,.2);float lum=dot(env,vec3(.24,.67,.09));
+          vec3 tinted=c*(.55+.9*mix(vec3(lum),env,.35));
+          c=mix(c*.86,tinted,.55+.25*fresnel(V,N,.06))+c*.35*glassSpec(wp,N,V)+.06*glassSpec(wp,N,V);
+        }
       }else if(mode==2){
         c=texture(floorTex,vec2(plan.x,1.-plan.y)).rgb;
         vec3 r=reflected(wp,N,.31);
@@ -291,18 +507,29 @@ class StoreRenderer {
         if(finish==2)c=mix(base*.58,r*mix(vec3(1),base,.45),.61+.26*fresnel(V,N,.25));
         else c=mix(c,r,(finish==3?.28:.15)*fresnel(V,N,.06));
       }else if(mode==5){
-        vec2 q=st*2.-1.;float margin=1.-abs(q.x)*abs(q.x)*.95;
-        if(abs(q.y)>margin)discard;
-        float vein=exp(-abs(q.y)*23.)+.40*exp(-12.*abs(sin(15.*(abs(q.y)*.55-q.x))))*(1.-abs(q.y));
-        float hue=fract(sin(dot(floor(wp.xy*9.),vec2(17.1,92.4)))*758.4);
-        // Leaf colour comes from the group: fresh greens, sage, or petals for the flowering pots.
-        c=base*(.62+.30*ao+.22*hue+.12*N.z)+base*.18*vein;
+        // natural blade: widest about a third from the stalk, a drawn-out tip, a soft rounded base
+        vec2 q=st*2.-1.;float t=st.x;
+        float wdt=pow(sin(3.14159*pow(clamp(t,0.,1.),.72)),.85)*(1.-.12*t);
+        if(abs(q.y)>wdt||t<.015)discard;
+        float side=abs(q.y)/max(wdt,.001);
+        float rib=exp(-abs(q.y)*34.);                                         // midrib
+        float veins=exp(-14.*abs(fract(t*7.-abs(q.y)*1.6)-.5))*(1.-side)*.5;  // paired side veins
+        float hue=fract(sin(dot(floor(wp.xy*9.+wp.z*3.),vec2(17.1,92.4)))*758.4);
+        vec3 leafc=base*(.72+.26*t)*(1.-.16*smoothstep(.65,1.,side));          // lighter toward the tip, darker margin
+        leafc+=base*(.22*rib+.10*veins);
+        leafc*= .9+.18*hue;
+        leafc+=vec3(.10,.13,.02)*max(-N.z,0.);                                // light glowing through from above
+        c=leafc*(.66+.30*ao+.12*N.z);
       }else if(mode==6){
         vec2 uv=abs(N.z)>.5?wp.xy:vec2(wp.x+wp.y,wp.z);
         vec2 tile=abs(fract(uv/vec2(1.20,.62))-.5);
         float grout=smoothstep(.492,.5,max(tile.x,tile.y));
         c=base*(.97+.025*sin(uv.x*13.+sin(uv.y*13.))+.018*noise2(uv*24.)-.10*grout);
       }else if(mode==7){c=mix(base*.64,reflected(wp,N,.24)*vec3(.99,.93,.78),.53);}
+      else if(mode==38){   // anodised metal trim in its own colour: the room reflection tinted by the base, a sharp lamp glint
+        vec3 env=reflected(wp,N,.16);float lum=dot(env,vec3(.24,.67,.09));
+        c=mix(base*.8,base*(.4+1.2*lum),.66+.25*fresnel(V,N,.08))+.34*glassSpec(wp,N,V);
+      }
       else if(mode==10||mode==14){
         // Brushed stainless and polished soffits pick up the colours of the surrounding aisles.
         float polish=mode==14?.09:.34;
@@ -378,9 +605,9 @@ class StoreRenderer {
         float rim=pow(1.-abs(dot(V,N)),2.);
         c=mix(vec3(1.,.974,.866),vec3(.96,.827,.635),.57*rim+.12*(1.+N.z))+.11*glassSpec(wp,N,V);
         c*=pow(emission,1./2.2);
-      }else if(mode==8||emission>2.){c=vec3(1.,.965,.854);}
+      }else if(mode==8||emission>2.){c=emission<2.08?vec3(.93,.875,.79):emission<2.5?vec3(1.,.99,.965):vec3(1.,.965,.854);}   // 2.05: ceiling diffuser panels, dimmer and warmer
       else if(mode==9){
-        c=mix(vec3(.72,.82,.80),reflected(wp,N,.06),.83)+.32*glassSpec(wp,N,V);
+        c=mix(vec3(.72,.82,.80),reflected(wp,N,.06),.5)+.14*glassSpec(wp,N,V);   // less white-out on the storefront
         alpha=.12+.54*fresnel(V,N,.04);
       }
       if(finish==4 && mode!=37){
@@ -388,11 +615,13 @@ class StoreRenderer {
         float light=dot(irradiance,vec3(.22,.70,.08))/max(.24,dot(base,vec3(.22,.70,.08)));
         c*=clamp(.43+.56*light,.51,1.03);
       }
-      if(mode!=37 && mode!=19 && mode!=13 && mode!=17 && mode!=8 && mode!=9 && emission<2.){
+      if(mode==3){float y=dot(c,vec3(.3,.59,.11));c=mix(vec3(y),c,.95)*.96;}   // ceiling texture carries its own baked light (ver01 wood + coves)
+      if(mode!=3 && mode!=37 && mode!=19 && mode!=13 && mode!=17 && mode!=8 && mode!=9 && emission<2.){
         float gloss=(mode==36?.89:mode==14?.8:mode==10?.52:mode==2?.24:.12);
-        if(mode==1||mode==23||mode==34){
+        if((mode==1||mode==23||mode==34)&&finish!=7){
           vec3 lit=ceilingLight(c,wp,N,V,.09);
           c=mix(c,displayLight(lit,wp,N,V,.09),.22);
+          if(finish!=2&&finish!=6)c=c/(1.+max(c-.9,0.)*.8)*.995;   // white printed faces read as print, not as light boxes (metal signs keep their shine)
         }else c=displayLight(ceilingLight(c,wp,N,V,gloss),wp,N,V,gloss);
       }
       pixel=vec4(c,alpha);
@@ -405,6 +634,7 @@ class StoreRenderer {
     gl.useProgram(this.program);
     ['atlas','floorTex','ceilTex','lightmap','environment'].forEach((key,i)=>gl.uniform1i(this.u[key],i));
     gl.uniform1i(this.u.backdrop,11);
+    this.post=new PostFX(gl);this.usePost=!/[?&]nopost/.test(location.search);
     this.backdrop=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,this.backdrop);
     for(const option of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,option,gl.LINEAR);
     for(const option of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,option,gl.CLAMP_TO_EDGE);
@@ -442,10 +672,10 @@ class StoreRenderer {
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,i===4?gl.REPEAT:gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-      if(this.aniso&&mipmapped)gl.texParameterf(gl.TEXTURE_2D,this.aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(this.touchDisplay.matches?2:8,gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      if(this.aniso&&mipmapped)gl.texParameterf(gl.TEXTURE_2D,this.aniso.TEXTURE_MAX_ANISOTROPY_EXT,Math.min(this.touchDisplay.matches?4:16,gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
       return tex;
     });
-    const finishes=['matte','wood','metal','satin','baked','porcelain','screen'];
+    const finishes=['matte','wood','metal','satin','baked','porcelain','screen','wall'];
     for(const g of s.groups){
       g.rgb=g.c.map(c=>Math.max(0,Math.min(1,1.055*Math.pow(c,1/2.4)-.055)));
       g.finishId=finishes.indexOf(g.finish);g.rect??=[0,0,1,1];
@@ -469,9 +699,10 @@ class StoreRenderer {
   }
   draw(s,gpu,cam,moving=false,dt=0,shopperTime=0){
     const gl=this.gl,cv=gl.canvas,touch=this.touchDisplay.matches;
-    const scale=Math.min(devicePixelRatio||1,touch?(moving?this.motionScale(dt):this.walkScale):1.7,(touch?1200:2100)/Math.max(cv.clientWidth,cv.clientHeight,1));
+    const scale=Math.min(devicePixelRatio||1,touch?(moving?this.motionScale(dt):1.6):1.7,(touch?1200:2100)/Math.max(cv.clientWidth,cv.clientHeight,1));
     const w=Math.max(1,Math.round(cv.clientWidth*scale)),h=Math.max(1,Math.round(cv.clientHeight*scale));
     if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+    const post=this.usePost&&this.post.begin(w,h);
     gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     gpu.textures.forEach((tex,i)=>{gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,tex);});
     const u=this.u;
@@ -511,10 +742,12 @@ class StoreRenderer {
         gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB8,w,h,0,gl.RGB,gl.UNSIGNED_BYTE,null);
         this.backdropWidth=w;this.backdropHeight=h;
       }
-      gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+      if(post)this.post.resolveColorTo(this.backdrop,w,h);
+      else gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
       architecture(1);
     }
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
     architecture(2);if(!this.cutaway)this.glow.draw(s,gpu.glow,cam,w,h);gl.depthMask(true);gl.disable(gl.BLEND);
+    if(post)this.post.finish(cam,s,w,h,touch);
   }
 }
