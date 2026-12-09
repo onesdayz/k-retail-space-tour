@@ -274,7 +274,7 @@ class PostFX {
       }`);
     this.comp=createProgram(gl,vs,`#version 300 es
       precision highp float;in vec2 uv;out vec4 o;
-      uniform sampler2D colorTex,aoTex;uniform float aoStrength,bloomStrength,flareStrength;
+      uniform sampler2D colorTex,aoTex,depthTex;uniform float aoStrength,bloomStrength,flareStrength;uniform vec3 grade;
       void main(){
         vec3 c=texture(colorTex,uv).rgb;
         float ao=texture(aoTex,uv).r;
@@ -301,16 +301,23 @@ class PostFX {
           fl+=max(textureLod(colorTex,hq,5.).rgb-.96,0.)*hw*vec3(.85,.93,1.)*.5;
         }
         c+=min(fl*flareStrength,vec3(.12));   // capped: a soft accent, never a wash
+        // depth cue: aerial perspective (far fixtures soften, lift and lose a little saturation) plus a faint
+        // edge falloff, so near shelves stand forward and the store recedes
+        float dz=texture(depthTex,uv).r*2.-1.;float vz=.056/max(1e-4,1.001-dz);
+        float haze=smoothstep(3.5,24.,vz)*.2;
+        float lum=dot(c,vec3(.2126,.7152,.0722));
+        c=mix(c,mix(vec3(lum),c,.8)*.9+vec3(.095,.093,.09),haze);
+        vec2 ec=uv-.5;c*=1.-.11*smoothstep(.18,.62,dot(ec,ec)*1.6);
         // Gentle filmic shoulder (keeps whites from clipping hard) and a light vignette.
         c=c/(1.+max(c-.85,0.)*.6);
-        c=mix(c,c*c*(3.-2.*c),.12);
+        c=mix(c,c*c*(3.-2.*c),.22);   // firmer mid-tone contrast: walls, fixtures and shelves separate
         // store lighting at 75% (in linear light) and a slightly lower colour temperature
-        c=pow(pow(max(c,0.),vec3(2.2))*.86*vec3(1.,.96,.885),vec3(1./2.2));           // slight contrast S-curve, no vignette
+        c=pow(pow(max(c,0.),vec3(2.2))*.86*grade,vec3(1./2.2));           // slight contrast S-curve, no vignette
         o=vec4(c,1.);
       }`);
     this.uAO=uniforms(gl,this.ao,'depthTex focal texel radius count');
     this.uBlur=uniforms(gl,this.blur,'depthTex focal aoTex texel');
-    this.uComp=uniforms(gl,this.comp,'colorTex aoTex aoStrength bloomStrength flareStrength');
+    this.uComp=uniforms(gl,this.comp,'colorTex aoTex depthTex aoStrength bloomStrength flareStrength grade');
     this.msFBO=gl.createFramebuffer();this.resFBO=gl.createFramebuffer();
     this.aoFBO=gl.createFramebuffer();this.blurFBO=gl.createFramebuffer();
   }
@@ -389,8 +396,9 @@ class PostFX {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);
     gl.useProgram(this.comp);
     gl.activeTexture(gl.TEXTURE14);gl.bindTexture(gl.TEXTURE_2D,this.aoB);
-    gl.uniform1i(this.uComp.colorTex,13);gl.uniform1i(this.uComp.aoTex,14);
-    gl.uniform1f(this.uComp.aoStrength,this.useAO?.32:0.);gl.uniform1f(this.uComp.bloomStrength,.3);gl.uniform1f(this.uComp.flareStrength,0.);   // flare comes from the per-lamp lens pass instead
+    gl.uniform1i(this.uComp.colorTex,13);gl.uniform1i(this.uComp.aoTex,14);gl.uniform1i(this.uComp.depthTex,12);
+    gl.uniform1f(this.uComp.aoStrength,this.useAO?.32:0.);gl.uniform1f(this.uComp.bloomStrength,.3);gl.uniform1f(this.uComp.flareStrength,0.);
+    gl.uniform3fv(this.uComp.grade,light?[1.,.982,.945]:[1.,.965,.905]);   // phones: portrait frames are mostly wood and floor, so a near-neutral white balance   // flare comes from the per-lamp lens pass instead
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
   }

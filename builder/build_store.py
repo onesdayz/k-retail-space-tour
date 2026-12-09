@@ -19,6 +19,7 @@ import packs  # noqa: E402
 
 H = 3.1                     # ceiling height (render.js reflects inside a W x D x 3.1 box)
 CELL = .07                  # collision grid
+from posters import POSTERS
 FB, FR = r"C:\Windows\Fonts\malgunbd.ttf", r"C:\Windows\Fonts\malgun.ttf"
 GI, GB = r"C:\Windows\Fonts\georgiai.ttf", r"C:\Windows\Fonts\georgiab.ttf"
 SEG = r"C:\Windows\Fonts\segoeuib.ttf"
@@ -161,6 +162,7 @@ def hexmix(a, b, t):
 BRAND_MUTED = [hexmix(c, "#a89a86", .42) for c in BRAND_COLORS]
 BRAND_PANEL = [hexmix(c, "#f1ebe1", .9) for c in BRAND_LIGHT]                  # barely tinted ivory fluted panels
 CHAMPAGNE = "#c4a676"
+UPRIGHT = "#d8d3ca"                                    # wall-bay uprights; gondola and end-cap backs share it
 BRAND_INK = ["#1f3a7a", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff"]      # logo / text on the brand colour
 BRAND_WALL = ["#f5e4ae", "#22396f", "#4a3592", "#2f7d3b", "#c4176c", "#226f3d", "#b51f24"]     # back panel behind the shelves
 BRAND_SHELF = ["#e2c08f", "#fbfaf8", "#fbfaf8", "#fbfaf8", "#fbfaf8", "#fbfaf8", "#fbfaf8"]    # shelf boards
@@ -522,7 +524,7 @@ class Store:
         else: pl = (pl[0] + .027, pl[1] + .005, pl[2] - .027, pl[3])
         self.mesh.box(self.col(plinth), *pl[:2], 0, *pl[2:], .1)
         # side uprights
-        up = self.col("#d8d3ca")
+        up = self.col(UPRIGHT)
         if fx:
             for yy in (by0, by1 - .025):
                 self.mesh.box(up, upl[0], yy, 0, upl[2], yy + .025, height - .02)
@@ -715,13 +717,13 @@ class Store:
             elif fx < 0: self.sign_face(key, img, bx0, (by0 + by1) / 2, hz, by1 - by0, hh, (-1, 0), .002)
             else: self.sign_face(key, img, (bx0 + bx1) / 2, by0, hz, bx1 - bx0, hh, (0, -1), .002)
 
-    def gondola(self, x0, y0, x1, y1, pool, height=1.45, color="#f4f1ec", caps=(), cap_pool=None, cap_sign=None, ends=None, accent=None):
+    def gondola(self, x0, y0, x1, y1, pool, height=1.45, color="#f4f1ec", caps=(), cap_pool=None, cap_sign=None, ends=None, accent=None, spine=None):
         """Island running along y with shelves on both long sides (faces -x and +x)."""
         self.footprint(x0, y0, x1, y1)
         cx = (x0 + x1) / 2
         body = self.col(color)
         self.mesh.box(self.col("#d4cec3"), x0 + .03, y0 + .03, 0, x1 - .03, y1 - .03, .1)   # plinth: zone colour
-        self.mesh.box(body, cx - .03, y0, 0, cx + .03, y1, height)                 # spine
+        self.mesh.box(self.col(spine or color), cx - .03, y0 + .03, 0, cx + .03, y1 - .03, height - .002)   # tucked inside the end panels and top: never shows through   # spine: a deeper zone tone, so the bays read as recesses
         self.mesh.box(self.col("#e6e1d8"), x0, y0, height, x1, y1, height + .03)    # top
         if y1 - y0 > 1.0:
             self.trough(x0, y0, x1, y1, height + .03)
@@ -736,21 +738,23 @@ class Store:
         levels = (.12, .45, .78, 1.11)
         half = (x1 - x0) / 2 - .03
         shelf = self.col("#fbfaf8", 11)
+        lip = self.col("#cfc8bc")
         for lv in levels:
             for side in (-1, 1):
                 xa = cx + side * .03
                 xb = cx + side * (.03 + half)
                 self.mesh.box(shelf, min(xa, xb), y0 + .03, lv - .02, max(xa, xb), y1 - .03, lv)
+                self.mesh.box(lip, min(xb, xb + side * .012), y0 + .034, lv - .04, max(xb, xb + side * .012), y1 - .034, lv + .005)   # proud of the shelf: no shared faces   # shelf front lip: a crisp edge line
                 ang = math.pi / 2 * side
                 clearance = (.33 - .05) if lv != levels[-1] else height - lv - .04
                 if side > 0: self.row(xb, y0 + .05, xb, y1 - .05, lv, ang, pool, depth=half, max_h=clearance)
                 else: self.row(xb, y1 - .05, xb, y0 + .05, lv, ang, pool, depth=half, max_h=clearance)
 
-    def end_cap(self, x0, y0, x1, y1, facing_y, pool, height=1.45, sign=None, color="#c8962e", body="#f4f1ec"):
+    def end_cap(self, x0, y0, x1, y1, facing_y, pool, height=1.45, sign=None, color="#c8962e", body="#f4f1ec", spine=None):
         self.footprint(x0, y0, x1, y1)
         self.mesh.box(self.col(color, 24), x0 + .006, y0 + .006, 0, x1 - .006, y1 - .006, .1)   # inset: no shared faces with the gondola
         back = (y1 - .04, y1) if facing_y < 0 else (y0, y0 + .04)
-        self.mesh.box(self.col(body), x0, back[0], 0, x1, back[1], height)
+        self.mesh.box(self.col(spine or body), x0 + .03, back[0], 0, x1 - .03, back[1], height - .002)   # between the side panels, under the top
         for xa in (x0, x1 - .03):                         # full-height side panels: from the side the cap reads as one
             self.mesh.box(self.col(body), xa, y0, .1, xa + .03, y1, height)   # flat block flush with the gondola
         # same top board and zone line as the gondola it closes, so the coloured top runs on without a break
@@ -816,12 +820,12 @@ class Store:
         # ---- shell: floor, outside mall floor, walls, ceiling
         m.quad(m.g([.8, .8, .8], 2), [0, 0, 0], [W, 0, 0], [0, D, 0], [0, 0, 1], ao=1.)
         m.quad(self.col("#d9d6cf", 6, "porcelain", feature="outside"), [-1.2, -4, -.002], [W + 2.4, 0, 0], [0, 4, 0], [0, 0, 1], ao=1.)
-        wall = self.col("#efebe4")
-        m.box(self.mesh.g(lin("#efebe4"), 0, None, "matte", 0.0, "wall-left"), -.15, -.15, 0, 0, D + .15, H)
-        m.box(self.mesh.g(lin("#efebe4"), 0, None, "matte", 0.0, "wall-right"), W, -.15, 0, W + .15, D + .15, H)
-        m.box(self.mesh.g(lin("#efebe4"), 0, None, "matte", 0.0, "wall-back"), -.15, D, 0, W + .15, D + .15, H)
+        wall = self.col("#e4ddd2")
+        m.box(self.mesh.g(lin("#e4ddd2"), 0, None, "matte", 0.0, "wall-left"), -.15, -.15, 0, 0, D + .15, H)
+        m.box(self.mesh.g(lin("#e4ddd2"), 0, None, "matte", 0.0, "wall-right"), W, -.15, 0, W + .15, D + .15, H)
+        m.box(self.mesh.g(lin("#e4ddd2"), 0, None, "matte", 0.0, "wall-back"), -.15, D, 0, W + .15, D + .15, H)
         # skirting
-        sk = self.col("#c9c2b5")
+        sk = self.col("#a89e8f")
         m.box(sk, 0, 0, 0, .02, D, .08); m.box(sk, W - .02, 0, 0, W, D, .08); m.box(sk, 0, D - .02, 0, W, D, .08)
         # ceiling as in ver01: charcoal open ceiling with white rails and hanging spot cans over the
         # READY YOUNG / K-Beauty side and the entrance band, a warm wood ceiling with light coves over
@@ -894,7 +898,7 @@ class Store:
         m.box(mull, 0, -.05, 2.5, W, .05, 2.58)
         fascia = m.g(lin("#1c1c1e"), 0, None, "matte", 0.0, "front")
         m.box(fascia, -.15, -.25, 2.58, W + .15, 0, H + .25)
-        m.box(m.g(lin("#efebe4"), 0, None, "matte", 0.0, "front"), -.15, 0, 2.58, W + .15, .02, H)
+        m.box(m.g(lin("#e4ddd2"), 0, None, "matte", 0.0, "front"), -.15, 0, 2.58, W + .15, .02, H)
         fw = min(W * .62, 7.5)
         fimg = panel(fw, .44, "#1c1c1e", [("한국우수상품전용관", FB, .5, "#fbe8bf", .42),
                                          ("K-HEALTH  ·  K-BEAUTY  ·  LIVE COMMERCE", SEG, .2, "#c49a55", .85)], ppm=300)
@@ -1039,16 +1043,16 @@ class Store:
                     ends.append((f"th{zone[0]}{k}", theme_sign(zone, k, x1 - x0 - .02, .28)))
                 self.gondola(x0, y0, x1, y1, pool, height=1.45,                  # one height for every gondola
                              color="#e9e7ee" if in_beauty else "#fbf5f0", ends=ends,
-                             accent=RY if in_ready else "#8f74cf")
+                             accent=RY if in_ready else "#8f74cf", spine=UPRIGHT)
             elif kind == "cap":
                 facing = -1 if (in_ready) else 1
                 k = int(x0 * 3 + 5)
                 if in_ready:
                     img = theme_sign("ready", k, x1 - x0 - .02, .28)
-                    self.end_cap(x0, y0, x1, y1, 1, ry_pool, sign=(f"cap{x0:.1f}r", img), color=RY, body="#fbf5f0")
+                    self.end_cap(x0, y0, x1, y1, 1, ry_pool, sign=(f"cap{x0:.1f}r", img), color=RY, body="#fbf5f0", spine=UPRIGHT)
                 else:
                     img = theme_sign("beauty", k, x1 - x0 - .02, .28)
-                    self.end_cap(x0, y0, x1, y1, -1, BEAUTY_SKUS, sign=(f"cap{x0:.1f}b", img), color="#8f74cf", body="#e9e7ee")
+                    self.end_cap(x0, y0, x1, y1, -1, BEAUTY_SKUS, sign=(f"cap{x0:.1f}b", img), color="#8f74cf", body="#e9e7ee", spine=UPRIGHT)
             elif kind == "counter" and y1 <= front + .01:                     # checkout
                 img = panel((x1 - x0) * .86, .61, "#efe6d6", [("CHECKOUT", SEG, .36, "#c8a050", .38), ("결제 · 포장", FB, .24, "#6b6455", .74)], ppm=300)
                 self.counter(x0, y0, x1, y1, 1, body="#efe6d6", top="#fdfcf9")                              # light oak-cream counter
@@ -1103,6 +1107,19 @@ class Store:
         if self.checkout:
             c = self.checkout
             self.small_plant(c[2] - .2, c[1] + .2, .95)
+        # ---- framed campaign posters (fictional Korean beauty brands) on the otherwise empty walls
+        frame = self.col("#c4a676", 7, "metal")
+        spots = [(0, "seorae", 0.0, min(front * .5 + .35, front - .6), (1, 0), 1.0 if front > 2.6 else .8, .8 if front > 2.6 else 1.0)]
+        if front > 2.6:
+            spots.append((2, "mune", W, (front - .55 + .55) / 2 + (.2 if front > 3.2 else -.05), (-1, 0), 1.0 if front > 3.2 else .8, .8))
+        if len(studios) > 1:
+            s = min(studios, key=lambda r: r[0])
+            spots.append((1, "onhwa", s[0], (s[1] + s[3]) / 2, (-1, 0), 1.0, .8))
+        for k, key, wx, cy, f, pw, z0 in spots:
+            ph = pw * 1.4
+            fx = f[0]
+            m.box(frame, min(wx, wx + fx * .028), cy - pw / 2 - .022, z0 - .022, max(wx, wx + fx * .028), cy + pw / 2 + .022, z0 + ph + .022)
+            self.sign_face(f"poster_{key}", POSTERS[k](), wx, cy, z0, pw, ph, f, .029)
         # ---- shoppers, route, maps
         self.make_grids()
         self.make_route()
