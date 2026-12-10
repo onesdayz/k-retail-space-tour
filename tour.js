@@ -33,8 +33,7 @@ function readAsset(id){
 }
 const peopleToggle=el('peopleToggle');
 const peoplePreference='pavilion.shoppers.visible';
-let showShoppers=true;
-try{showShoppers=localStorage.getItem(peoplePreference)!=='off';}catch{}
+let showShoppers=false;   // every visit opens with shoppers hidden; the button shows them
 function syncPeopleButton(){
   peopleToggle.setAttribute('aria-pressed',String(showShoppers));
   peopleToggle.title=showShoppers?'쇼핑객 숨기기':'쇼핑객 보기';
@@ -49,8 +48,7 @@ peopleToggle.onclick=()=>{
 };
 const lounge=el('lounge'),musicToggle=el('musicToggle');
 const musicPreference='pavilion.lounge.enabled';
-let musicEnabled=true;
-try{musicEnabled=localStorage.getItem(musicPreference)!=='off';}catch{}
+let musicEnabled=false;   // every visit opens silent; the button starts the music
 lounge.volume=.42;
 function syncMusicButton(){
   const on=!lounge.paused&&!lounge.error;

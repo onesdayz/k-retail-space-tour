@@ -1395,6 +1395,8 @@ class Store:
                 continue                                      # and keep the studio glass in view
             if self.size == 500 and qx > self.L["xr"] and qy < self.L["boxes"][0][3] + .7:
                 continue                                      # nobody around the first brand counter (500 m2)
+            if qy < self.v["front"] + 1.0:
+                continue                                      # nobody in the entrance band: shoppers stand at the fixtures
             if any(self.near_view(qx, qy, v) for v in getattr(self, "views", None) or []):
                 continue                                      # nobody planted right in front of a camera viewpoint
             dr = min(math.hypot(qx - r[0], qy - r[1]) for r in route[::3])
