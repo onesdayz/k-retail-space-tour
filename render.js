@@ -274,13 +274,33 @@ class PostFX {
       }`);
     this.comp=createProgram(gl,vs,`#version 300 es
       precision highp float;in vec2 uv;out vec4 o;
-      uniform sampler2D colorTex,aoTex,depthTex;uniform float aoStrength,bloomStrength,flareStrength;uniform vec3 grade;
+      uniform sampler2D colorTex,aoTex,depthTex;uniform float aoStrength,bloomStrength,flareStrength,aa;uniform vec3 grade;
+      float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
+      // FXAA (3.11-style, quality preset ~12): finds the local edge from luma, blends along it.
+      // Smooths the stair-steps MSAA cannot reach: texture lines, printed edges, thin rails.
+      vec3 fxaa(vec2 p){   // explicit LOD 0: implicit derivatives are undefined inside the early-out branch (gave white speckles)
+        vec2 px=1./vec2(textureSize(colorTex,0));
+        vec3 cM=textureLod(colorTex,p,0.).rgb;
+        float lM=luma(cM),lN=luma(textureLod(colorTex,p+vec2(0.,px.y),0.).rgb),lS=luma(textureLod(colorTex,p-vec2(0.,px.y),0.).rgb);
+        float lE=luma(textureLod(colorTex,p+vec2(px.x,0.),0.).rgb),lW=luma(textureLod(colorTex,p-vec2(px.x,0.),0.).rgb);
+        float lo=min(lM,min(min(lN,lS),min(lE,lW))),hi=max(lM,max(max(lN,lS),max(lE,lW))),range=hi-lo;
+        if(range<max(.0312,hi*.125))return cM;
+        float lNW=luma(textureLod(colorTex,p+vec2(-px.x,px.y),0.).rgb),lNE=luma(textureLod(colorTex,p+px,0.).rgb);
+        float lSW=luma(textureLod(colorTex,p-px,0.).rgb),lSE=luma(textureLod(colorTex,p+vec2(px.x,-px.y),0.).rgb);
+        vec2 dir=vec2(-((lNW+lNE)-(lSW+lSE)),(lNW+lSW)-(lNE+lSE));
+        float reduce=max((lNW+lNE+lSW+lSE)*.03125,1./128.);
+        dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),vec2(-8.),vec2(8.))*px;
+        vec3 a=.5*(textureLod(colorTex,p+dir*(1./3.-.5),0.).rgb+textureLod(colorTex,p+dir*(2./3.-.5),0.).rgb);
+        vec3 b=a*.5+.25*(textureLod(colorTex,p-dir*.5,0.).rgb+textureLod(colorTex,p+dir*.5,0.).rgb);
+        float lb=luma(b);
+        return (lb<min(lo,min(min(lNW,lNE),min(lSW,lSE)))||lb>max(hi,max(max(lNW,lNE),max(lSW,lSE))))?a:b;
+      }
       void main(){
-        vec3 c=texture(colorTex,uv).rgb;
+        vec3 c=aa>.5?fxaa(uv):textureLod(colorTex,uv,0.).rgb;
         float ao=texture(aoTex,uv).r;
         c*=mix(1.,ao,aoStrength);
         // gentle clarity: unsharp mask against the half-res mip, so prints and edges read crisply
-        vec3 soft=textureLod(colorTex,uv,1.).rgb;c=max(c+(c-soft)*.28,0.);
+        vec3 soft=textureLod(colorTex,uv,1.).rgb;c=max(c+(c-soft)*.12,0.);   // light clarity only: stronger sharpening re-drew the stair-steps
         // Soft bloom: bright parts of the colour mip chain, warm tinted.
         vec3 bl=vec3(0.);
         for(int i=1;i<=6;i++){vec3 m=textureLod(colorTex,uv,float(i)).rgb;float l=dot(m,vec3(.2126,.7152,.0722));
@@ -319,7 +339,7 @@ class PostFX {
       }`);
     this.uAO=uniforms(gl,this.ao,'depthTex focal texel radius count');
     this.uBlur=uniforms(gl,this.blur,'depthTex focal aoTex texel');
-    this.uComp=uniforms(gl,this.comp,'colorTex aoTex depthTex aoStrength bloomStrength flareStrength grade');
+    this.uComp=uniforms(gl,this.comp,'colorTex aoTex depthTex aoStrength bloomStrength flareStrength grade aa');
     this.msFBO=gl.createFramebuffer();this.resFBO=gl.createFramebuffer();
     this.aoFBO=gl.createFramebuffer();this.blurFBO=gl.createFramebuffer();
   }
@@ -398,7 +418,7 @@ class PostFX {
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);
     gl.useProgram(this.comp);
     gl.activeTexture(gl.TEXTURE14);gl.bindTexture(gl.TEXTURE_2D,this.aoB);
-    gl.uniform1i(this.uComp.colorTex,13);gl.uniform1i(this.uComp.aoTex,14);gl.uniform1i(this.uComp.depthTex,12);
+    gl.uniform1i(this.uComp.colorTex,13);gl.uniform1i(this.uComp.aoTex,14);gl.uniform1i(this.uComp.depthTex,12);gl.uniform1f(this.uComp.aa,/[?&]nofxaa/.test(location.search)?0:1);
     gl.uniform1f(this.uComp.aoStrength,this.useAO?(light?.26:.34):0.);gl.uniform1f(this.uComp.bloomStrength,.3);gl.uniform1f(this.uComp.flareStrength,0.);
     gl.uniform3fv(this.uComp.grade,light?[1.,.982,.945]:[1.,.965,.905]);   // phones: portrait frames are mostly wood and floor, so a near-neutral white balance   // flare comes from the per-lamp lens pass instead
     gl.drawArrays(gl.TRIANGLES,0,3);
@@ -653,7 +673,7 @@ class StoreRenderer {
     gl.uniform1i(this.u.lightField,6);gl.uniform1i(this.u.atelier,7);gl.uniform1i(this.u.consultation,8);gl.uniform1i(this.u.displayField,9);
     gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.clearColor(.85,.85,.80,1);
     this.aniso=gl.getExtension('EXT_texture_filter_anisotropic');
-    this.walkScale=1;this.slowTime=0;this.fastTime=0;
+    this.walkScale=1.6;this.slowTime=0;this.fastTime=0;
     this.touchDisplay=matchMedia('(pointer: coarse)');
     this.merch=new ShelfProducts(gl);
     this.glow=new CeilingGlow(gl);
@@ -705,12 +725,12 @@ class StoreRenderer {
     this.slowTime=dt>.034?this.slowTime+dt:Math.max(0,this.slowTime-dt);
     this.fastTime=dt>0&&dt<.020?this.fastTime+dt:0;
     if(this.slowTime>.9){this.walkScale=Math.max(.72,this.walkScale-.14);this.slowTime=0;}
-    if(this.fastTime>4){this.walkScale=Math.min(1.15,this.walkScale+.14);this.fastTime=0;}
+    if(this.fastTime>4){this.walkScale=Math.min(2,this.walkScale+.14);this.fastTime=0;}
     return this.walkScale;
   }
   draw(s,gpu,cam,moving=false,dt=0,shopperTime=0){
     const gl=this.gl,cv=gl.canvas,touch=this.touchDisplay.matches;
-    const scale=Math.min(devicePixelRatio||1,touch?(moving?this.motionScale(dt):1.6):1.7,(touch?1200:2100)/Math.max(cv.clientWidth,cv.clientHeight,1));
+    const scale=Math.min(devicePixelRatio||1,2,touch&&moving?this.motionScale(dt):2,(touch?2000:3200)/Math.max(cv.clientWidth,cv.clientHeight,1));   // pixel ratio up to 2 (crisp straight lines); walking on phones adapts
     const w=Math.max(1,Math.round(cv.clientWidth*scale)),h=Math.max(1,Math.round(cv.clientHeight*scale));
     if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
     const post=this.usePost&&this.post.begin(w,h);

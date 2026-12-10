@@ -443,12 +443,12 @@ class Store:
     def footprint(self, x0, y0, x1, y1):
         self.foot.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
 
-    def sign_face(self, key, img, cx, cy, z0, w, h, facing, depth=0.0, feature=None, finish="matte"):
+    def sign_face(self, key, img, cx, cy, z0, w, h, facing, depth=0.0, feature=None, finish="matte", ao=1.):
         """Printed rectangle centred at (cx,cy) facing direction 'facing' (unit 2D vector)."""
         fx, fy = facing
         sx, sy = -fy, fx                      # to the viewer's right when looking at the face
         p0 = [cx - sx * w / 2 + fx * depth, cy - sy * w / 2 + fy * depth, z0]
-        self.mesh.quad(self.printed(key, img, feature, finish), p0, [sx * w, sy * w, 0], [0, 0, h], [fx, fy, 0], ao=1.)
+        self.mesh.quad(self.printed(key, img, feature, finish), p0, [sx * w, sy * w, 0], [0, 0, h], [fx, fy, 0], ao=ao)
 
     # ---- products
     def sku_dims(self, sid, max_h):
@@ -1054,9 +1054,9 @@ class Store:
                     img = theme_sign("beauty", k, x1 - x0 - .02, .28)
                     self.end_cap(x0, y0, x1, y1, -1, BEAUTY_SKUS, sign=(f"cap{x0:.1f}b", img), color="#8f74cf", body="#e9e7ee", spine=UPRIGHT)
             elif kind == "counter" and y1 <= front + .01:                     # checkout
-                img = panel((x1 - x0) * .86, .61, "#efe6d6", [("CHECKOUT", SEG, .36, "#c8a050", .38), ("결제 · 포장", FB, .24, "#6b6455", .74)], ppm=300)
+                img = panel(x1 - x0, .91, "#efe6d6", [("CHECKOUT", SEG, .241, "#c8a050", .387), ("결제 · 포장", FB, .161, "#6b6455", .627)], ppm=300)
                 self.counter(x0, y0, x1, y1, 1, body="#efe6d6", top="#fdfcf9")                              # light oak-cream counter
-                self.sign_face("chk", img, (x0 + x1) / 2, y1, .18, (x1 - x0) * .86, .95 - .34, (0, 1), .006, finish="wall")   # painted on the body, gold-leaf CHECKOUT
+                self.sign_face("chk", img, (x0 + x1) / 2, y1, 0, x1 - x0, .91, (0, 1), .002, finish="wall", ao=None)   # the whole front face, shaded exactly as the body (same per-vertex occlusion): no plate edge   # painted on the body, gold-leaf CHECKOUT
                 m.box(self.col("#2b2b2d", 12), x0 + .4, y1 - .3, .95, x0 + .7, y1 - .1, 1.05)   # POS
                 m.box(self.col("#111111", 12), x0 + .45, y1 - .25, 1.05, x0 + .65, y1 - .23, 1.3)
                 self.row(x1 - .9, y1 + .0, x1 - .1, y1 + .0, .95, 0, health_mix, depth=.25, max_h=.14, rows=1, facings=(1, 2))
