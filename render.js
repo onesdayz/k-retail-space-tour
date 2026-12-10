@@ -220,7 +220,7 @@ class CeilingGlow {
 // mip chain, gentle filmic shoulder and a light vignette.
 class PostFX {
   constructor(gl){
-    this.gl=gl;this.w=0;this.h=0;this.useAO=!/[?&]noao/.test(location.search);
+    this.gl=gl;this.w=0;this.h=0;this.useAO=/[?&]ao/.test(location.search)||(!/[?&]noao/.test(location.search)&&!matchMedia('(pointer: coarse)').matches);   // phones: off by default (mobile depth resolves are too coarse for SSAO and drew stripes); ?ao forces it on
     this.samples=Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||0);
     this.vao=gl.createVertexArray();
     const vs=`#version 300 es
@@ -267,7 +267,7 @@ class PostFX {
         float z=viewZ(uv),sum=0.,wsum=0.;
         for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){
           vec2 q=uv+vec2(x,y)*texel;
-          float w=exp(-abs(viewZ(q)-z)*6./max(.4,z*.15));
+          float w=max(.08,exp(-abs(viewZ(q)-z)*6./max(.4,z*.15)));   // floor on the weight: the 4x4 pattern always gets blurred out
           sum+=texture(aoTex,q).r*w;wsum+=w;
         }
         o=vec4(vec3(sum/wsum),1.);
@@ -484,14 +484,15 @@ class StoreRenderer {
       vec3 N=normalize(n),V=normalize(eye-wp);float alpha=1.;
       vec3 c=base*(.83+.07*N.z+.012*N.y-.008*N.x)*(.84+.18*sqrt(ao))*vec3(1.03,1.01,.98);   // even: faces no longer darken by compass direction
       vec2 plan=wp.xy/room;
-      if(abs(N.z)<.5 && mode!=9 && emission<1.)c*=.8+.2*smoothstep(0.,.55,wp.z)*(.6+.4*smoothstep(.0,.12,wp.z));   // vertical faces darken toward the floor: grounded walls and fixtures
+      float floorOcc=abs(N.z)<.5 && mode!=9 && emission<1.?.8+.2*smoothstep(0.,.55,wp.z)*(.6+.4*smoothstep(.0,.12,wp.z)):1.;
+      c*=floorOcc;   // vertical faces darken toward the floor: grounded walls and fixtures
       if(mode==1 || mode==23 || mode==34){
         vec2 printUV=rect.xy+vec2(st.x,1.-st.y)*rect.zw;
         vec3 ink=mode==34?texture(consultation,printUV).rgb:
                  mode==23?texture(atelier,printUV).rgb:texture(atlas,printUV).rgb;
         c=ink*(.90+.105*ao)*vec3(1.014,1.004,.985);
         if(finish==7){   // lettering painted on a wall: shaded exactly as the wall; gold ink becomes polished gold leaf
-          c=ink*(.83+.07*N.z+.012*N.y-.008*N.x)*(.84+.18*sqrt(ao))*vec3(1.03,1.01,.98);
+          c=ink*(.83+.07*N.z+.012*N.y-.008*N.x)*(.84+.18*sqrt(ao))*vec3(1.03,1.01,.98)*floorOcc;   // same floor falloff as the body around it
           float goldInk=smoothstep(.16,.3,ink.r-ink.b)*smoothstep(.25,.45,ink.r);
           vec3 leaf=mix(ink*.7,reflected(wp,N,.18)*vec3(1.,.86,.58),.55+.3*fresnel(V,N,.1))+.4*glassSpec(wp,N,V)*vec3(1.,.9,.7);
           c=mix(c,leaf,goldInk);
