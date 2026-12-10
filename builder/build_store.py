@@ -476,7 +476,7 @@ class Store:
             spots = getattr(self, "face_spots", None)
             if spots is None:
                 spots = self.face_spots = {}
-            k = max(1, int(length / 1.0))
+            k = max(1, int(length / (.45 if self.size == 100 else 1.0)))   # small store: denser spots to choose from
             for i in range(k):
                 s = length * (i + .5) / k
                 mx, my = x0 + ux * s, y0 + uy * s
@@ -1383,7 +1383,10 @@ class Store:
         # every candidate stands in front of a stocked shelf, looking straight at its products (spots are
         # registered by row() as products are placed), never at an end panel, a plinth or a back
         for mx, my, fx, fy, fa in getattr(self, "face_spots", {}).values():
-            for off in (.62, .52, .44):                       # step closer in narrow aisles
+            if self.size == 100:                              # small store: loosen the grid along and away from the shelf
+                sl = rng.uniform(-.18, .18)
+                mx, my = mx + fy * sl, my - fx * sl
+            for off in ((rng.uniform(.5, .66), .5, .44) if self.size == 100 else (.62, .52, .44)):   # step closer in narrow aisles
                 qx, qy = mx + fx * off, my + fy * off
                 if self.free(qx, qy, .26):
                     break
@@ -1424,6 +1427,9 @@ class Store:
         for c in cands:
             if any(math.hypot(c[0] - f[0], c[1] - f[1]) < 1.6 for f in fixed):
                 continue
+            if self.size == 100 and any((abs(c[0] - o[0]) < .5 and abs(c[1] - o[1]) < 3.5) or
+                                        (abs(c[1] - o[1]) < .5 and abs(c[0] - o[0]) < 3.5) for o in chosen):
+                continue                                      # small store: no queue of figures along one aisle
             if all(math.hypot(c[0] - o[0], c[1] - o[1]) > (1.6 if self.size > 100 else 1.25) for o in chosen):
                 chosen.append(c)
         # live hosts: existing figures (2: tall woman in a pink top and satin skirt offering a product, 19: two vitamin jars)
@@ -1449,7 +1455,8 @@ class Store:
                 x, y, fa = next(it)
             except StopIteration:
                 break
-            people.append({"x": round(x, 2), "y": round(y, 2), "facing": round(fa + rng.uniform(-6, 6)), "height": heights[look]})
+            turn = rng.uniform(-16, 16) if self.size == 100 else rng.uniform(-6, 6)   # small store: browsing, not standing to attention
+            people.append({"x": round(x, 2), "y": round(y, 2), "facing": round(fa + turn), "height": heights[look]})
         self.shoppers = people
 
     # ---- textures
