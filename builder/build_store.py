@@ -1516,14 +1516,21 @@ class Store:
         for s in L["studios"]:
             d.rectangle((X(s[0]), Y(s[3]), X(s[2]), Y(s[1])), fill="#dfd0b8")
         # contact shadows under fixtures
-        sh = Image.new("L", (w, h), 0)
-        sd = ImageDraw.Draw(sh)
+        # two scales, as the many overhead lamps give: a tight dark core where a fixture meets the floor and a
+        # wide soft penumbra spreading around it, so every fixture sits down on the floor
+        core = Image.new("L", (w, h), 0); cd = ImageDraw.Draw(core)
+        wide = Image.new("L", (w, h), 0); wd = ImageDraw.Draw(wide)
+        g = ppm * .16
         for x0, y0, x1, y1 in self.foot:
-            sd.rectangle((X(x0) - 4, Y(y1) - 4, X(x1) + 4, Y(y0) + 4), fill=150)
-        sd.rectangle((0, 0, w, 6), fill=120); sd.rectangle((0, 0, 6, h), fill=120); sd.rectangle((w - 6, 0, w, h), fill=120)
-        sh = sh.filter(ImageFilter.GaussianBlur(ppm * .09))
-        dark = Image.new("RGB", (w, h), "#4f463b")
-        img = Image.composite(dark, img, sh.point(lambda p: int(p * .55)))
+            cd.rectangle((X(x0) - 3, Y(y1) - 3, X(x1) + 3, Y(y0) + 3), fill=220)
+            wd.rectangle((X(x0) - g, Y(y1) - g, X(x1) + g, Y(y0) + g), fill=255)
+        for dd, e in ((cd, 8), (wd, int(ppm * .22))):                            # along the walls too
+            dd.rectangle((0, 0, w, e), fill=200); dd.rectangle((0, 0, e, h), fill=200); dd.rectangle((w - e, 0, w, h), fill=200)
+        core = core.filter(ImageFilter.GaussianBlur(ppm * .045))
+        wide = wide.filter(ImageFilter.GaussianBlur(ppm * .32))
+        dark = Image.new("RGB", (w, h), "#3e362d")
+        img = Image.composite(dark, img, wide.point(lambda p: int(p * .3)))
+        img = Image.composite(dark, img, core.point(lambda p: int(p * .5)))
         return img
 
     def ceiling_texture(self):

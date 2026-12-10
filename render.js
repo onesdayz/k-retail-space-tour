@@ -462,6 +462,7 @@ class StoreRenderer {
       vec3 N=normalize(n),V=normalize(eye-wp);float alpha=1.;
       vec3 c=base*(.83+.07*N.z+.012*N.y-.008*N.x)*(.84+.18*sqrt(ao))*vec3(1.03,1.01,.98);   // even: faces no longer darken by compass direction
       vec2 plan=wp.xy/room;
+      if(abs(N.z)<.5 && mode!=9 && emission<1.)c*=.8+.2*smoothstep(0.,.55,wp.z)*(.6+.4*smoothstep(.0,.12,wp.z));   // vertical faces darken toward the floor: grounded walls and fixtures
       if(mode==1 || mode==23 || mode==34){
         vec2 printUV=rect.xy+vec2(st.x,1.-st.y)*rect.zw;
         vec3 ink=mode==34?texture(consultation,printUV).rgb:
