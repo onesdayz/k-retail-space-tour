@@ -472,6 +472,15 @@ class Store:
         if length < .05:
             return
         ux, uy = (x1 - x0) / length, (y1 - y0) / length
+        if .4 <= z <= 1.65 and length >= .35:            # where a shopper can stand facing this shelf's products
+            spots = getattr(self, "face_spots", None)
+            if spots is None:
+                spots = self.face_spots = {}
+            k = max(1, int(length / 1.0))
+            for i in range(k):
+                s = length * (i + .5) / k
+                mx, my = x0 + ux * s, y0 + uy * s
+                spots[(round(mx, 1), round(my, 1), round(angle, 2))] = (mx, my, fx, fy, (math.degrees(angle) + 180) % 360)
         t = .03
         while t < length - .03:
             sid = self.rng.choice(pool)
@@ -1370,29 +1379,28 @@ class Store:
         """Up to 20 figures standing in front of fixtures, clear of the tour route."""
         rng = random.Random(self.size * 7)
         route = self.route
-        cands = []
-        for x0, y0, x1, y1 in self.foot:
-            if (x1 - x0) * (y1 - y0) < .15:
+        cands, dr_min = [], .5 if self.size > 100 else .32       # the small store's aisles are narrow
+        # every candidate stands in front of a stocked shelf, looking straight at its products (spots are
+        # registered by row() as products are placed), never at an end panel, a plinth or a back
+        for mx, my, fx, fy, fa in getattr(self, "face_spots", {}).values():
+            for off in (.62, .52, .44):                       # step closer in narrow aisles
+                qx, qy = mx + fx * off, my + fy * off
+                if self.free(qx, qy, .26):
+                    break
+            else:
                 continue
-            for side, (px, py, fa) in enumerate((((x0 + x1) / 2, y0 - .42, 0), ((x0 + x1) / 2, y1 + .42, 180),
-                                                  (x0 - .42, (y0 + y1) / 2, 90), (x1 + .42, (y0 + y1) / 2, 270))):
-                for t in (-.3, 0, .3):
-                    qx = px + (t * (x1 - x0) if side < 2 else 0)
-                    qy = py + (t * (y1 - y0) if side >= 2 else 0)
-                    if not self.free(qx, qy, .3):
-                        continue
-                    if any(s[0] - .75 < qx < s[2] + .75 and s[1] - .75 < qy < s[3] + .75 for s in self.L["studios"]):
-                        continue                                      # shoppers stay out of the live studios
-                    if self.L["studios"] and qy > self.L["sy"] - 1.6 and qx > self.L["xr"] - .2:
-                        continue                                      # and keep the studio glass in view
-                    if self.size == 500 and qx > self.L["xr"] and qy < self.L["boxes"][0][3] + .7:
-                        continue                                      # nobody around the first brand counter (500 m2)
-                    if any(self.near_view(qx, qy, v) for v in getattr(self, "views", None) or []):
-                        continue                                      # nobody planted right in front of a camera viewpoint
-                    dr = min(math.hypot(qx - r[0], qy - r[1]) for r in route[::3])
-                    if dr < .55:
-                        continue
-                    cands.append((qx, qy, fa))
+            if any(s[0] - .75 < qx < s[2] + .75 and s[1] - .75 < qy < s[3] + .75 for s in self.L["studios"]):
+                continue                                      # shoppers stay out of the live studios
+            if self.L["studios"] and qy > self.L["sy"] - 1.6 and qx > self.L["xr"] - .2:
+                continue                                      # and keep the studio glass in view
+            if self.size == 500 and qx > self.L["xr"] and qy < self.L["boxes"][0][3] + .7:
+                continue                                      # nobody around the first brand counter (500 m2)
+            if any(self.near_view(qx, qy, v) for v in getattr(self, "views", None) or []):
+                continue                                      # nobody planted right in front of a camera viewpoint
+            dr = min(math.hypot(qx - r[0], qy - r[1]) for r in route[::3])
+            if dr < dr_min:
+                continue
+            cands.append((qx, qy, fa))
         rng.shuffle(cands)
         # the seated figure (look 3): in K-Beauty, beside a gondola's long side, facing straight into its shelves
         xr_, ys_ = self.L["xr"], self.L["ys"]
@@ -1414,7 +1422,7 @@ class Store:
         for c in cands:
             if any(math.hypot(c[0] - f[0], c[1] - f[1]) < 1.6 for f in fixed):
                 continue
-            if all(math.hypot(c[0] - o[0], c[1] - o[1]) > 1.6 for o in chosen):
+            if all(math.hypot(c[0] - o[0], c[1] - o[1]) > (1.6 if self.size > 100 else 1.25) for o in chosen):
                 chosen.append(c)
         # live hosts: existing figures (2: tall woman in a pink top and satin skirt offering a product, 19: two vitamin jars)
         st = self.L["studios"]
@@ -1439,7 +1447,7 @@ class Store:
                 x, y, fa = next(it)
             except StopIteration:
                 break
-            people.append({"x": round(x, 2), "y": round(y, 2), "facing": round(fa + rng.uniform(-12, 12)), "height": heights[look]})
+            people.append({"x": round(x, 2), "y": round(y, 2), "facing": round(fa + rng.uniform(-6, 6)), "height": heights[look]})
         self.shoppers = people
 
     # ---- textures
