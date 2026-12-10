@@ -9,7 +9,7 @@ Coordinates are metres, origin at the front-left inside corner, y toward the bac
 same frame as drafts/plan_street.py, whose layout() supplies every zone edge and fixture rect.
 """
 import base64, gzip, heapq, io, json, math, os, random, struct, sys
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "drafts"))
@@ -1516,6 +1516,23 @@ class Store:
         for s in L["studios"]:
             d.rectangle((X(s[0]), Y(s[3]), X(s[2]), Y(s[1])), fill="#dfd0b8")
         # contact shadows under fixtures
+        # baked lightmap: the pool each ceiling lamp throws on the floor (same lamp grid the shader lights
+        # from), plus the soft rectangles under the brand street's luminous panels. Multiplied in, so the
+        # floor carries real light and dark between fixtures rather than one flat exposure.
+        lm = Image.new("L", (w, h), 0); ld = ImageDraw.Draw(lm)
+        nx, ny = max(1, int(W / 2.4 + .5)), max(1, int(D / 2.4 + .5))
+        px_, py_ = W / nx, D / ny
+        for i in range(nx):
+            for j in range(ny):
+                lx, ly = (i + .5) * px_, (j + .5) * py_
+                for r, a_ in ((1.25, 70), (.8, 120), (.45, 170)):
+                    ld.ellipse((X(lx - r), Y(ly + r), X(lx + r), Y(ly - r)), fill=a_)
+        for bx0, by0, bx1, by1 in L["boxes"]:
+            ld.rectangle((X(bx0 - .2), Y(by1 + .3), X(bx1 + .2), Y(by0 - .3)), fill=150)
+        lm = lm.filter(ImageFilter.GaussianBlur(ppm * .35))
+        base = Image.new("RGB", (w, h), (222, 218, 212))                          # between lamps: ~13% below full
+        pool = Image.new("RGB", (w, h), (255, 251, 243))                          # under a lamp: full, faintly warm
+        img = ImageChops.multiply(img, Image.composite(pool, base, lm.point(lambda p: min(255, int(p * 1.5)))))
         # two scales, as the many overhead lamps give: a tight dark core where a fixture meets the floor and a
         # wide soft penumbra spreading around it, so every fixture sits down on the floor
         core = Image.new("L", (w, h), 0); cd = ImageDraw.Draw(core)

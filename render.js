@@ -220,7 +220,7 @@ class CeilingGlow {
 // mip chain, gentle filmic shoulder and a light vignette.
 class PostFX {
   constructor(gl){
-    this.gl=gl;this.w=0;this.h=0;this.useAO=false;
+    this.gl=gl;this.w=0;this.h=0;this.useAO=!/[?&]noao/.test(location.search);
     this.samples=Math.min(4,gl.getParameter(gl.MAX_SAMPLES)||0);
     this.vao=gl.createVertexArray();
     const vs=`#version 300 es
@@ -243,7 +243,7 @@ class PostFX {
         vec3 d=viewPos(uv-vec2(0.,texel.y)),u=viewPos(uv+vec2(0.,texel.y));
         vec3 dx=abs(r.z-P.z)<abs(P.z-l.z)?r-P:P-l,dy=abs(u.z-P.z)<abs(P.z-d.z)?u-P:P-d;
         vec3 N=normalize(cross(dx,dy));if(N.z>0.)N=-N;
-        float a0=hash(gl_FragCoord.xy)*6.2831853,occ=0.;
+        ivec2 ip=ivec2(gl_FragCoord.xy)&3;float a0=(float(ip.x*4+ip.y)*.0625+.03125)*6.2831853,occ=0.;   // fixed 4x4 pattern: no crawling noise, the blur removes it
         float R=radius*clamp(P.z*.18+.55,.6,1.6);
         for(int i=0;i<16;i++){
           if(i>=count)break;
@@ -283,7 +283,9 @@ class PostFX {
         vec3 soft=textureLod(colorTex,uv,1.).rgb;c=max(c+(c-soft)*.28,0.);
         // Soft bloom: bright parts of the colour mip chain, warm tinted.
         vec3 bl=vec3(0.);
-        for(int i=2;i<=6;i++){vec3 m=textureLod(colorTex,uv,float(i)).rgb;float l=dot(m,vec3(.2126,.7152,.0722));bl+=m*(smoothstep(.95,1.,l)*.2*(.6+.2*float(i)));}   // only true emitters glow
+        for(int i=1;i<=6;i++){vec3 m=textureLod(colorTex,uv,float(i)).rgb;float l=dot(m,vec3(.2126,.7152,.0722));
+          float k=clamp((l-.68)/.32,0.,1.);bl+=m*k*k*(.55+.15*float(i));}   // real bloom: soft knee from 0.68, wider mips weigh more
+        bl*=vec3(1.,.97,.92)/3.6;
         c+=bl*bloomStrength;
         // Pseudo lens flare (Chapman): ghosts of the lamps mirrored through the image centre plus a soft halo
         // ring, sampled from a blurred mip so they stay soft; tinted for a light chromatic touch.
@@ -384,7 +386,7 @@ class PostFX {
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.aoFBO);gl.viewport(0,0,this.hw,this.hh);
     gl.useProgram(this.ao);cameraUniforms(gl,this.uAO,cam,s,w,h);
     gl.uniform1i(this.uAO.depthTex,12);gl.uniform2f(this.uAO.texel,1/w,1/h);
-    gl.uniform1f(this.uAO.radius,.22);gl.uniform1i(this.uAO.count,light?8:14);
+    gl.uniform1f(this.uAO.radius,.16);gl.uniform1i(this.uAO.count,light?8:16);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.bindFramebuffer(gl.FRAMEBUFFER,this.blurFBO);
     gl.useProgram(this.blur);cameraUniforms(gl,this.uBlur,cam,s,w,h);
@@ -397,7 +399,7 @@ class PostFX {
     gl.useProgram(this.comp);
     gl.activeTexture(gl.TEXTURE14);gl.bindTexture(gl.TEXTURE_2D,this.aoB);
     gl.uniform1i(this.uComp.colorTex,13);gl.uniform1i(this.uComp.aoTex,14);gl.uniform1i(this.uComp.depthTex,12);
-    gl.uniform1f(this.uComp.aoStrength,this.useAO?.32:0.);gl.uniform1f(this.uComp.bloomStrength,.3);gl.uniform1f(this.uComp.flareStrength,0.);
+    gl.uniform1f(this.uComp.aoStrength,this.useAO?(light?.26:.34):0.);gl.uniform1f(this.uComp.bloomStrength,.3);gl.uniform1f(this.uComp.flareStrength,0.);
     gl.uniform3fv(this.uComp.grade,light?[1.,.982,.945]:[1.,.965,.905]);   // phones: portrait frames are mostly wood and floor, so a near-neutral white balance   // flare comes from the per-lamp lens pass instead
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.DEPTH_TEST);gl.depthMask(true);
