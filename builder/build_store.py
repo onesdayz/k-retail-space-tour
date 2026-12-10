@@ -476,7 +476,7 @@ class Store:
             spots = getattr(self, "face_spots", None)
             if spots is None:
                 spots = self.face_spots = {}
-            k = max(1, int(length / (.45 if self.size == 100 else 1.0)))   # small store: denser spots to choose from
+            k = max(1, int(length / (.45 if self.size <= 300 else 1.0)))   # small store: denser spots to choose from
             for i in range(k):
                 s = length * (i + .5) / k
                 mx, my = x0 + ux * s, y0 + uy * s
@@ -1364,15 +1364,30 @@ class Store:
         return views
 
     @staticmethod
-    def near_view(qx, qy, v):
+    def hides(a, b, v):
+        """True when figures a and b, both in front of view v within 5.5 m, line up within 8 degrees of each other."""
+        yaw = math.radians(v[2])
+        out = []
+        for q in (a, b):
+            dx, dy = q[0] - v[0], q[1] - v[1]
+            ahead = dx * math.sin(yaw) + dy * math.cos(yaw)
+            if not .3 < ahead < 5.5:
+                return False
+            out.append(math.degrees(math.atan2(dx * math.cos(yaw) - dy * math.sin(yaw), ahead)))
+        return abs(out[0] - out[1]) < 8
+
+    @staticmethod
+    def near_view(qx, qy, v, small=False):
         """True when a figure at (qx, qy) would stand within 3.2 m in front of view v, or within 1.2 m of it at all."""
         vx, vy, yaw = v[0], v[1], math.radians(v[2])
         dx, dy = qx - vx, qy - vy
         d = math.hypot(dx, dy)
-        if d < 1.2:
+        if d < (.9 if small else 1.2):
             return True
         ahead = dx * math.sin(yaw) + dy * math.cos(yaw)
         side = abs(dx * math.cos(yaw) - dy * math.sin(yaw))
+        if small:                                        # 100 m2: only the line of sight down the aisle stays clear
+            return 0 < ahead < 2.4 and side < .5
         return 0 < ahead < 3.2 and side < ahead * .75 + .4
 
     def make_shoppers(self):
@@ -1383,10 +1398,10 @@ class Store:
         # every candidate stands in front of a stocked shelf, looking straight at its products (spots are
         # registered by row() as products are placed), never at an end panel, a plinth or a back
         for mx, my, fx, fy, fa in getattr(self, "face_spots", {}).values():
-            if self.size == 100:                              # small store: loosen the grid along and away from the shelf
+            if self.size <= 300:                              # 300/100 m2: loosen the grid along and away from the shelf
                 sl = rng.uniform(-.18, .18)
                 mx, my = mx + fy * sl, my - fx * sl
-            for off in ((rng.uniform(.5, .66), .5, .44) if self.size == 100 else (.62, .52, .44)):   # step closer in narrow aisles
+            for off in ((rng.uniform(.5, .66), .5, .44) if self.size <= 300 else (.62, .52, .44)):   # step closer in narrow aisles
                 qx, qy = mx + fx * off, my + fy * off
                 if self.free(qx, qy, .26):
                     break
@@ -1400,13 +1415,15 @@ class Store:
                 continue                                      # nobody around the first brand counter (500 m2)
             if qy < self.v["front"] + 1.0:
                 continue                                      # nobody in the entrance band: shoppers stand at the fixtures
-            if any(self.near_view(qx, qy, v) for v in getattr(self, "views", None) or []):
+            if any(self.near_view(qx, qy, v, self.size == 100) for v in getattr(self, "views", None) or []):
                 continue                                      # nobody planted right in front of a camera viewpoint
             dr = min(math.hypot(qx - r[0], qy - r[1]) for r in route[::3])
             if dr < dr_min:
                 continue
             cands.append((qx, qy, fa))
         rng.shuffle(cands)
+        if self.size == 100:                                  # small store: fill READY YOUNG / K-Beauty first, then the street
+            cands.sort(key=lambda c: c[0] >= self.L["xr"])
         # the seated figure (look 3): in K-Beauty, beside a gondola's long side, facing straight into its shelves
         xr_, ys_ = self.L["xr"], self.L["ys"]
         # seated figure (look 3): in K-Beauty, in front of the left wall bays with a clear arm's length to the
@@ -1427,9 +1444,11 @@ class Store:
         for c in cands:
             if any(math.hypot(c[0] - f[0], c[1] - f[1]) < 1.6 for f in fixed):
                 continue
-            if self.size == 100 and any((abs(c[0] - o[0]) < .5 and abs(c[1] - o[1]) < 3.5) or
+            if self.size <= 300 and any((abs(c[0] - o[0]) < .5 and abs(c[1] - o[1]) < 3.5) or
                                         (abs(c[1] - o[1]) < .5 and abs(c[0] - o[0]) < 3.5) for o in chosen):
                 continue                                      # small store: no queue of figures along one aisle
+            if self.size == 100 and any(self.hides(c, o, v) for o in chosen for v in self.views):
+                continue                                      # small store: no figure standing behind another from a viewpoint
             if all(math.hypot(c[0] - o[0], c[1] - o[1]) > (1.6 if self.size > 100 else 1.25) for o in chosen):
                 chosen.append(c)
         # live hosts: existing figures (2: tall woman in a pink top and satin skirt offering a product, 19: two vitamin jars)
@@ -1455,7 +1474,7 @@ class Store:
                 x, y, fa = next(it)
             except StopIteration:
                 break
-            turn = rng.uniform(-16, 16) if self.size == 100 else rng.uniform(-6, 6)   # small store: browsing, not standing to attention
+            turn = rng.uniform(-16, 16) if self.size <= 300 else rng.uniform(-6, 6)   # small store: browsing, not standing to attention
             people.append({"x": round(x, 2), "y": round(y, 2), "facing": round(fa + turn), "height": heights[look]})
         self.shoppers = people
 
