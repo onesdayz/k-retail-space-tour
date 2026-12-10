@@ -1520,9 +1520,9 @@ class Store:
         img = hb.crop(((side - w) // 2, (side - h) // 2, (side - w) // 2 + w, (side - h) // 2 + h))
         d = ImageDraw.Draw(img)
         z = L["zones"]
-        def tiles(rect, base="#d9c9ae", grout="#bba98a", tw=.6, th=1.2):           # warm champagne stone (calm, slightly golden)
+        def tiles(rect, base="#dcdad6", grout="#bebcb8", tw=.6, th=1.2):           # light neutral grey stone, in the fixtures' white/grey family
             x0, y0, x1, y1 = rect
-            d.rectangle((X(x0) - 6, Y(y1) - 6, X(x1) + 6, Y(y0) + 6), fill="#c6a46c")          # brass edge
+            d.rectangle((X(x0) - 6, Y(y1) - 6, X(x1) + 6, Y(y0) + 6), fill="#c6a46c")          # brass (gold) edge
             d.rectangle((X(x0), Y(y1), X(x1), Y(y0)), fill=grout)
             yy, row = y0, 0
             while yy < y1:
@@ -1547,8 +1547,8 @@ class Store:
                 yy += th; row += 1
         xr, ys = L["xr"], L["ys"]
         tiles((.9, v["front"] + .5, xr - .45, ys - .45))                     # READY YOUNG carpet
-        tiles((.9, ys + .45, xr - .45, D - 1.0), "#dacbb6")                   # K-Beauty carpet (warm greige)
-        tiles((.4, .35, W - .4, v["front"] - .3), "#d6c5a8")                  # entrance / checkout band
+        tiles((.9, ys + .45, xr - .45, D - 1.0), "#dddad7")                   # K-Beauty carpet (a breath warmer grey)
+        tiles((.4, .35, W - .4, v["front"] - .3), "#d7d5d1")                  # entrance / checkout band
         for s in L["studios"]:
             d.rectangle((X(s[0]), Y(s[3]), X(s[2]), Y(s[1])), fill="#dfd0b8")
         # contact shadows under fixtures
